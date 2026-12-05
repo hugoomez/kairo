@@ -62,6 +62,7 @@ for _p in (LEDGER, SECURITY):
 
 import designs as _designs  # noqa: E402
 from notes import read_note, section  # noqa: E402
+from vault_repo import vault_top  # noqa: E402
 
 FIG_ID = re.compile(r"^F-\d{3,4}$")
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -220,10 +221,9 @@ def register(vault: Path, slug: str, file: str, question: str, script: str, comm
     entries = load_registry(proj)
     top = None
     if do_commit:
-        r = _git(["rev-parse", "--show-toplevel"], proj)
-        if r.returncode != 0:
-            raise Refused("el vault no es un repositorio git; usa --no-commit o inicializa el repositorio")
-        top = Path(r.stdout.strip()).resolve()
+        top, err = vault_top(proj, vault)
+        if top is None:
+            raise Refused(f"{err}; o usa --no-commit")
     fid = fid or _next_id(entries)
     old = next((e for e in entries if e.get("id") == fid), None)
     data = src.read_bytes()

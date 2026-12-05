@@ -396,3 +396,25 @@ def test_units_without_lineage_keep_todays_rule(tmp_path, gate_env):
     assert study_gates.DATA_BEFORE_FREEZE in _plan_frozen(v)
     v2 = Vault(tmp_path / "vault2")
     assert _plan_frozen(v2) == []
+
+
+def test_commit_only_refuses_a_repo_that_does_not_track_the_vault(tmp_path, monkeypatch):
+    # a vault with no repo of its own inside one that does not track it: the record
+    # commit must be refused, never made in that outer repo
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    for k, val in GIT_ENV.items():
+        monkeypatch.setenv(k, val)
+    outer = tmp_path / "home"
+    outer.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=outer, check=True)
+    (outer / "otra.txt").write_text("x", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=outer, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "otra"], cwd=outer, check=True)
+    before = subprocess.run(["git", "rev-parse", "HEAD"], cwd=outer, capture_output=True, text=True).stdout
+    v = outer / "tmp" / "v"
+    (v / "Projects" / "demo").mkdir(parents=True)
+    note = v / "Projects" / "demo" / "registro.json"
+    note.write_text("{}", encoding="utf-8")
+    with pytest.raises(lineage.Refused, match="no guarda ningún fichero del vault"):
+        lineage.commit_only(v, [note], "registro")
+    assert subprocess.run(["git", "rev-parse", "HEAD"], cwd=outer, capture_output=True, text=True).stdout == before

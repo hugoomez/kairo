@@ -58,6 +58,10 @@ from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 SECURITY = HERE.parent / "security"
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from vault_repo import vault_top  # noqa: E402
 
 REGISTRY = ("Datos", "registro.json")
 NAME = re.compile(r"^[^\W_][\w .-]{0,79}$")          # the app's rule: letters, digits, space . _ -
@@ -249,10 +253,9 @@ def commit_only(vault: Path, paths: list[Path], message: str) -> str | None:
     """`git add -- paths` and `git commit --only -- paths` in the vault, like the app's
     commitOnly: nothing else that is staged goes in. The new HEAD, or None when nothing changed."""
     vault = Path(vault)
-    top_r = _git(["rev-parse", "--show-toplevel"], vault)
-    if top_r.returncode != 0:
-        raise Refused("el vault no es un repositorio git; usa --no-commit o inicializa el repositorio")
-    top = Path(top_r.stdout.strip())
+    top, err = vault_top(vault, vault)
+    if top is None:
+        raise Refused(f"{err}; o usa --no-commit")
     rels = []
     for p in paths:
         if Path(p).exists():

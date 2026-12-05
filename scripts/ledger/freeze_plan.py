@@ -89,6 +89,7 @@ import study_status as ss  # noqa: E402
 from notes import read_note, split_note  # noqa: E402
 from plan_blocks import PlanError, read_plan  # noqa: E402
 from study_gates import _blank, find_plan  # noqa: E402
+from vault_repo import vault_top  # noqa: E402
 from verifications import InputError, _set_scalar, load, write_raw  # noqa: E402
 
 TOOL = "kairo/freeze_plan@1.1.0"
@@ -183,10 +184,9 @@ def freeze(vault: Path, qid: str, by: str) -> dict:
     named = str(pfm.get("question") or "").strip()
     if named != qid:
         raise Refused(f"el plan {pid} es el plan de {named or '(question vacío)'}, no de {qid}")
-    top_r = _git(proj, "rev-parse", "--show-toplevel")
-    if top_r.returncode != 0:
-        raise Refused("el vault no es un repositorio git: congelar exige un commit (git init y un primer commit)")
-    top = Path(top_r.stdout.strip()).resolve()
+    top, err = vault_top(proj, vault)
+    if top is None:
+        raise Refused(err)
     rel = [plan.resolve().relative_to(top).as_posix(), q.resolve().relative_to(top).as_posix()]
     commits: list[str] = []
 
@@ -359,10 +359,9 @@ def amend(vault: Path, pid: str, by: str, motivo: str, datos_vistos: str, source
           resume: bool = False) -> dict:
     vault = Path(vault).resolve()
     design, path, pfm, qid = _plan_and_question(vault, pid)
-    top_r = _git(path.parent, "rev-parse", "--show-toplevel")
-    if top_r.returncode != 0:
-        raise Refused("el vault no es un repositorio git")
-    top = Path(top_r.stdout.strip()).resolve()
+    top, err = vault_top(path.parent, vault)
+    if top is None:
+        raise Refused(err)
     rel = path.resolve().relative_to(top).as_posix()
     text = _read_raw(path)
     try:
