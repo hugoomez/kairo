@@ -243,13 +243,39 @@ def test_no_plan_or_several_plans(vault):
         fp.freeze(vault, "Q-9001", "tester")
 
 
-def test_vault_without_git_is_refused(tmp_path):
+def test_vault_without_git_is_refused(tmp_path, monkeypatch):
+    # git must not climb above tmp_path: a repo of the machine's own (e.g. one in the
+    # home folder) would otherwise receive the freeze commits
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     root = tmp_path / "v"
     (root / "Projects" / "demo" / "Preguntas").mkdir(parents=True)
     (root / "Projects" / "demo" / "Mediciones").mkdir(parents=True)
     write(root)
     with pytest.raises(fp.Refused, match="git"):
         fp.freeze(root, "Q-9001", "tester")
+
+
+def test_vault_inside_a_repo_that_does_not_track_it_is_refused(tmp_path, monkeypatch):
+    # the vault has no repo of its own but sits inside one that does not track it:
+    # freezing must refuse, never commit into that outer repo
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    outer = tmp_path / "home"
+    outer.mkdir()
+    git(outer, "init", "-q")
+    git(outer, "config", "user.name", "tester")
+    git(outer, "config", "user.email", "t@example.invalid")
+    (outer / "otra.txt").write_text("x", encoding="utf-8")
+    git(outer, "add", "-A")
+    git(outer, "commit", "-q", "-m", "otra")
+    before = git(outer, "rev-parse", "HEAD")
+    root = outer / "tmp" / "v"
+    (root / "Projects" / "demo" / "Preguntas").mkdir(parents=True)
+    (root / "Projects" / "demo" / "Mediciones").mkdir(parents=True)
+    write(root)
+    with pytest.raises(fp.Refused, match="no guarda ningún fichero del vault"):
+        fp.freeze(root, "Q-9001", "tester")
+    assert git(outer, "rev-parse", "HEAD") == before
+    assert fm(root / "Projects" / "demo" / "Mediciones" / "M-9002.md")["status"] == "borrador"
 
 
 def test_cli_exit_codes(vault, capsys):
