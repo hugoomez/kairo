@@ -1,6 +1,6 @@
 ---
 name: motor
-description: Use when the researcher wants Kairo's autonomous discovery engine (kairo-motor) to search for better programs on a problem with a cheap deterministic score — "lanza el motor sobre X", "¿cómo va el motor?", "informe del motor", "exporta el candidato N del motor", "añade un problema al motor". The engine runs unattended (generator ↔ deterministic verifier ↔ SQLite archive, Docker sandbox without network, subscription only, pauses itself at the usage limit). The score never comes from a model. A record only enters Kairo after the engine reproduces its score outside the loop, and then as the starting claim of hypothesis-cycle — never as a result.
+description: Use when the researcher wants Kairo's autonomous discovery engine (kairo-motor) to search for better programs on a problem with a cheap deterministic score — "lanza el motor sobre X", "¿cómo va el motor?", "informe del motor", "exporta el candidato N del motor", "añade un problema al motor", "busca problemas para el motor desde el mapa de frontera". The engine runs unattended (generator ↔ deterministic verifier ↔ SQLite archive, Docker sandbox without network, subscription only, pauses itself at the usage limit). The score never comes from a model. A record only enters Kairo after the engine reproduces its score outside the loop, and then as the starting claim of hypothesis-cycle — never as a result.
 ---
 
 # Motor (descubrimiento verificable)
@@ -41,6 +41,60 @@ it **on the host** → everything goes to `runs/<problem>/archivo.sqlite`.
 `run` is long-lived: start it with `run_in_background`, or ask the researcher to run
 it in their own terminal. Never run it in a foreground tool call.
 
+## From a project's frontier map to frozen problems
+
+The engine's problem selector (`motor investigar`) can start from a Kairo project.
+The engine still never reads the vault: Kairo hands it seeds and a literature search.
+
+1. **Frontier map.** The project needs `Frontera/mapa.json` (`kairo:frontier-map`).
+2. **Seeds.** Pure code, no model:
+
+   ```bash
+   python "${CLAUDE_PLUGIN_ROOT}/scripts/frontier/semillas_motor.py" --vault <vault> \
+       --project <PROJ-XXX|slug> --dominio <domain> [--max-huecos 4]
+   ```
+
+   It writes `<vault>/Projects/<slug>/Motor/semillas.toml`. It refuses any path inside
+   the plugin repository. The seeds are:
+   - `hueco`: the prioritised gaps, with cells, axis values and the mark's reason;
+   - `frontera`: axes and best known results, plus stated limitations;
+   - `anomalia`: `contradice` relations and our refuted hypotheses;
+   - `capacidad`: the engine itself.
+
+   Each seed carries `procedencia` (ids only). Gap and frontier seeds also carry the
+   best published result per aspect (`referencias`). Commit the file in the vault
+   repo, never push the vault.
+3. **Funnel**, from `$KAIRO_MOTOR`, in foreground chunks of under 8 minutes. Relaunch
+   the same command until it ends or stops for a recorded reason:
+
+   ```bash
+   python -m motor.cli investigar <campaign> --semillas <that toml> --max-trabajos 8 --k 2 \
+       --max-llamadas 15 --max-minutos 7 --max-candidatos 4
+   python -m motor.cli investigar estado <campaign>
+   ```
+
+   The stages run in order: generate → filter → critic → repair → tournament →
+   **novelty** → briefs → `plantear` → probe → allocation → calibration.
+
+   The novelty stage runs this plugin's `scripts/search/lit_search.py` as a
+   subprocess (`KAIRO_LIT_SEARCH`, `KAIRO_PLUGIN` or `--lit-search`). An isolated
+   judge then reads the abstracts as untrusted data. Its verbatim sentence is
+   checked by code:
+   - `total`: the idea is dropped before `plantear`;
+   - `parcial`: the idea goes on, flagged in its brief;
+   - no search or no network: `sin_comprobar`, written into the brief. Never treat
+     that as novel.
+4. **Two references.** A frozen problem compares against two things:
+   - `plantear`'s own baseline (`[referencia]`);
+   - when the idea measures an aspect of the map, the published best result
+     (`[referencia_publicada]`).
+
+   `comparable = true` only when a judge found the same quantity under the same
+   conditions. Otherwise the published value is informative and is never reported as
+   beaten. `estado`, `informe` and `investigar estado` show both.
+5. **Export** a winning record exactly as above (`exportar`). It enters Kairo as the
+   starting claim of `hypothesis-cycle`, never as a result.
+
 ## Rules
 
 1. **The score is the verifier's.** Never restate a candidate's quality from its
@@ -50,7 +104,8 @@ it in their own terminal. Never run it in a foreground tool call.
    outside the loop with the same frozen problem. Its note is the *starting claim*
    for `kairo:hypothesis-cycle` (or `kairo:theorem`). From there the normal path
    applies: preregistration on fresh data, replication, `update-confidence`.
-3. **Novelty flags are for the human.**
+3. **Novelty flags are for the human.** This covers both the engine's check on a
+   record and the funnel's check on an idea.
    - `posible_amenaza` comes with a verbatim quote: show it.
    - `cita_no_verificada` means the judge's quote was not in the abstract, so it
      counts as nothing.
