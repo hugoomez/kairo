@@ -8,7 +8,9 @@ throttle, so every citation script talks to public APIs the same way:
 
   - 406 / 429 / 5xx are retried with backoff, **3 attempts total**, then the
     error is raised and the caller degrades (records the source as LOST).
-    A `Retry-After` header (seconds, capped at 60) overrides the backoff wait.
+    Each backoff wait gets a random extra of up to `JITTER` (50 %) of itself, so
+    two scripts throttled at once do not retry in lockstep. A `Retry-After`
+    header (seconds, capped at 60) overrides the backoff wait, without jitter.
     406 is included because export.arxiv.org intermittently answers urllib
     requests with 406 Not Acceptable (observed 2026-09-24, often for minutes at
     a time, while `curl` from the same machine gets 200 -- apparently client
@@ -36,6 +38,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -46,7 +49,7 @@ import urllib.request
 import zlib
 from pathlib import Path
 
-__version__ = "1.3.0"   # 1.3.0: the size limit holds after gzip decompression; 1.2.0: a busy shared lock waits the full spacing; 1.1.0: shared across processes
+__version__ = "1.4.0"   # 1.4.0: jitter on the backoff waits; 1.3.0: the size limit holds after gzip decompression; 1.2.0: a busy shared lock waits the full spacing; 1.1.0: shared across processes
 
 PROJECT_URL = "https://github.com/hugoomez/kairo"
 
@@ -70,7 +73,8 @@ HOST_SPACING = {
     "dblp.org": 1.0,
     "api2.openreview.net": 1.0,      # no published limit: one request per second
 }
-BACKOFF = (5.0, 15.0)            # waits before attempt 2 and 3
+BACKOFF = (5.0, 15.0)            # waits before attempt 2 and 3 (plus jitter)
+JITTER = 0.5                     # up to this fraction of a backoff wait is added at random
 RETRYABLE = (406, 429)            # plus every 5xx
 MAX_RETRY_AFTER = 60.0
 DEFAULT_MAX_BYTES = 20 * 1024 * 1024
@@ -81,6 +85,7 @@ sleep = time.sleep
 monotonic = time.monotonic
 wallclock = time.time
 _poll = time.sleep                 # waiting for another process's lock (not a throttle wait)
+rand = random.random               # the jitter's draw, in [0, 1)
 _last_call: dict[str, float] = {}
 
 # The spacing holds across processes too (two scripts querying arXiv at once):
@@ -184,6 +189,10 @@ def _throttle(url: str) -> None:
                 pass
 
 
+def _backoff(wait: float) -> float:
+    return wait * (1.0 + JITTER * rand())
+
+
 def _retry_after(e: urllib.error.HTTPError) -> float | None:
     try:
         v = e.headers.get("Retry-After") if e.headers else None
@@ -248,9 +257,9 @@ def get(url: str, headers: dict[str, str] | None = None, timeout: float = 30.0,
                     if body is not None:
                         return body
                 raise HttpError(url, e.code, str(e.reason)) from None
-            sleep(_retry_after(e) or wait)
+            sleep(_retry_after(e) or _backoff(wait))
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
             if wait is None:
                 raise HttpError(url, None, str(getattr(e, "reason", e))) from None
-            sleep(wait)
+            sleep(_backoff(wait))
     raise AssertionError("unreachable")

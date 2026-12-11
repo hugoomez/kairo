@@ -2,7 +2,8 @@
 """Semillas para el motor de descubrimiento (kairo-motor) a partir del mapa de frontera de un proyecto.
 
     semillas_motor.py --vault <vault> --project <PROJ-XXX|slug> [--out <semillas.toml>]
-                      [--max-huecos 4] [--max-anomalias 3] [--max-limitaciones 12] [--dominio fisica]
+                      [--max-huecos 4] [--max-anomalias 3] [--max-limitaciones 12] [--max-por-aspecto 3]
+                      [--dominio fisica]
     semillas_motor.py --mapa <Frontera/mapa.json> --out <semillas.toml> [...]
 
 Lee `Projects/<slug>/Frontera/mapa.json` (lo escribe `frontier.py build`) y escribe el `.toml` de
@@ -21,11 +22,17 @@ Semillas (`[[semilla]]`, con `id`, `tipo`, `texto`, `contexto`, `dominio`):
 - `capacidad`: el propio motor (búsqueda de programas con verificador determinista, Lean 4).
 
 Cada semilla lleva `procedencia` (proyecto, slug, casillas, ids de papers: solo ids) para rastrear
-una idea hasta el mapa, y las de hueco y frontera llevan `referencias`: el mejor resultado conocido
-de cada aspecto (`aspecto_id`, `aspecto`, `valor` tal como se imprimió, `fuente`, `paper`,
-`condiciones`, `comparables_en_mapa`). El motor elige la del aspecto que mide cada idea y la registra
-como `referencia_publicada` del problema que congele. Nuestros propios resultados (`NUESTRO:`) nunca
-son referencia publicada.
+una idea hasta el mapa, y las de hueco y frontera llevan `referencias`, una por resultado publicado:
+el mejor conocido de cada aspecto (`id` = `aspecto_id`, `mejor = true`) y, como mucho
+`--max-por-aspecto` más por aspecto, los otros resultados publicados que dan un único número
+(`id` = `<aspecto_id>~<n>`, `mejor = false`: el mapa no los compara entre sí). Cada una lleva
+`aspecto_id`, `aspecto`, `valor` tal como se imprimió, `fuente`, `paper`, `condiciones` y
+`comparables_en_mapa`; si el valor tiene un único número (los ids de papers y los nombres como «K4»
+o «3D» no cuentan; una fórmula o una cota con √, ^, ≥, ≤, exp, log u O(…) no es un valor), también `numero` (en la escala impresa: «27 %» es 27) y
+`unidad` (la palabra que lo sigue, o «%»; vacía si no la hay). Con dos números o ninguno (un rango,
+«12 de 40», «O(log n)») se queda solo el texto. El motor elige la referencia que mide cada idea y
+la registra como `referencia_publicada` del problema que congele. Nuestros propios resultados
+(`NUESTRO:`) nunca son referencia publicada.
 
 El texto de las semillas es material del proyecto (y la evidencia puede citar papers): por eso la
 salida va al vault, por defecto a `Projects/<slug>/Motor/semillas.toml`, y nunca dentro del
@@ -131,17 +138,63 @@ def _celdas(d: dict) -> dict[str, dict]:
     return out
 
 
-def referencias(d: dict) -> list[dict]:
-    """El mejor resultado conocido de cada aspecto (solo papers publicados, nunca NUESTRO:)."""
+_SUPER = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")
+# un número suelto: no pegado a letras ni a otro número («K4», «3D», «G_3» son nombres), con coma o
+# punto decimal y, si lo hay, «× 10ⁿ» o «e±n»
+_NUMERO = re.compile(r"(?<![\w/^√])(?<!\d[.,])(\d+(?:[.,]\d+)?)"
+                     r"(?:\s*[×x·]\s*10([⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+)|[eE]([-+]?\d+))?(?![\w/^]|[.,]\d)")
+# una fórmula o una cota («≈ 2 − exp(…)», «x^-0,5», «con radio ≥ 3», «O(log n)») no es un valor
+_FORMULA = re.compile(r"[√^∑∫≥≤<>]|\bexp\s*\(|\blog|\bO\s*\(")
+_NO_UNIDAD = {"a", "al", "con", "de", "del", "el", "en", "entre", "frente", "la", "las", "lo", "los", "o", "para",
+              "por", "que", "sin", "sobre", "un", "una", "y"}
+
+
+def numero_unico(valor) -> tuple[float, str] | None:
+    """(número, unidad) si el valor impreso tiene exactamente un número; None si tiene dos o ninguno.
+    El número queda en la escala impresa («27 %» → 27, «%»)."""
+    t = _PAPER.sub(" ", _txt(valor).replace("\u2212", "-"))
+    if _FORMULA.search(t):
+        return None
+    nums = list(_NUMERO.finditer(t))
+    if len(nums) != 1:
+        return None
+    m = nums[0]
+    x = float(m.group(1).replace(",", "."))
+    if m.group(2):
+        x *= 10 ** int(m.group(2).translate(_SUPER))
+    elif m.group(3):
+        x *= 10 ** int(m.group(3))
+    resto = t[m.end():].lstrip()
+    if resto.startswith("%"):
+        return x, "%"
+    w = re.match(r"[^\W\d_][\w/·µ²³-]*", resto)
+    unidad = w.group(0) if w and w.group(0).lower() not in _NO_UNIDAD else ""
+    return x, unidad
+
+
+def _ref(f: dict, r: dict, rid: str, mejor: bool) -> dict:
+    out = {"id": rid, "aspecto_id": str(f.get("id")), "aspecto": _txt(f.get("aspecto")), "valor": _txt(r.get("valor")),
+           "fuente": _txt(r.get("fuente")), "paper": str(r.get("quien") or ""),
+           "condiciones": {str(k): _txt(v) for k, v in (r.get("condiciones") or {}).items()},
+           "comparables_en_mapa": bool(f.get("comparables")), "mejor": mejor}
+    n = numero_unico(r.get("valor"))
+    if n is not None:
+        out["numero"], out["unidad"] = n
+    return out
+
+
+def referencias(d: dict, max_por_aspecto: int = 3) -> list[dict]:
+    """Los resultados publicados de cada aspecto (nunca NUESTRO:): el mejor conocido, si el mapa lo
+    marca, y hasta ``max_por_aspecto`` más que den un único número."""
     out = []
     for f in d.get("frontera") or []:
+        publicadas = [r for r in f.get("filas") or [] if not str(r.get("quien", "")).startswith("NUESTRO:")]
         mejor = next((r for r in f.get("filas") or [] if r.get("mejor")), None)
-        if not mejor or str(mejor.get("quien", "")).startswith("NUESTRO:"):
-            continue
-        out.append({"aspecto_id": str(f.get("id")), "aspecto": _txt(f.get("aspecto")), "valor": _txt(mejor.get("valor")),
-                    "fuente": _txt(mejor.get("fuente")), "paper": str(mejor.get("quien") or ""),
-                    "condiciones": {str(k): _txt(v) for k, v in (mejor.get("condiciones") or {}).items()},
-                    "comparables_en_mapa": bool(f.get("comparables"))})
+        if mejor and not str(mejor.get("quien", "")).startswith("NUESTRO:"):
+            out.append(_ref(f, mejor, str(f.get("id")), True))
+        otras = [r for r in publicadas if r is not mejor and numero_unico(r.get("valor")) is not None]
+        for k, r in enumerate(otras[:max_por_aspecto], 1):
+            out.append(_ref(f, r, f"{f.get('id')}~{k}", False))
     return out
 
 
@@ -280,12 +333,12 @@ def semillas_anomalia(d: dict, max_anom: int, dominio: str, proc: dict) -> list[
 
 
 def construir(d: dict, *, max_huecos: int = 4, max_anomalias: int = 3, max_limitaciones: int = 12,
-              dominio: str = "otro") -> list[dict]:
+              dominio: str = "otro", max_por_aspecto: int = 3) -> list[dict]:
     if dominio not in DOMINIOS:
         raise Refused(f"dominio {dominio!r}; válidos: {', '.join(DOMINIOS)}")
     proc = {"proyecto": str(d.get("proyecto") or ""), "slug": str(d.get("slug") or ""),
             "mapa_generado": str(d.get("generado") or ""), "taxonomia_sha": str(d.get("taxonomia_sha") or "")}
-    refs = referencias(d)
+    refs = referencias(d, max_por_aspecto)
     out = semillas_hueco(d, _celdas(d), refs, max_huecos, dominio, proc)
     out += semillas_frontera(d, refs, max_limitaciones, dominio, proc)
     out += semillas_anomalia(d, max_anomalias, dominio, proc)
@@ -343,6 +396,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-huecos", type=int, default=4)
     ap.add_argument("--max-anomalias", type=int, default=3)
     ap.add_argument("--max-limitaciones", type=int, default=12)
+    ap.add_argument("--max-por-aspecto", type=int, default=3,
+                    help="resultados publicados con un único número, además del mejor, por aspecto")
     ap.add_argument("--dominio", default="otro", help=f"dominio del proyecto para el motor ({', '.join(DOMINIOS)})")
     a = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
@@ -361,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
             raise Refused(f"{out} está dentro del repositorio del plugin, que es público: escribe en el vault")
         d = cargar_mapa(mapa)
         sems = construir(d, max_huecos=a.max_huecos, max_anomalias=a.max_anomalias,
-                         max_limitaciones=a.max_limitaciones, dominio=a.dominio)
+                         max_limitaciones=a.max_limitaciones, dominio=a.dominio, max_por_aspecto=a.max_por_aspecto)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(a_toml(sems, f"{d.get('slug') or mapa.parent.parent.name}/Frontera/mapa.json "
                                     f"(generado {d.get('generado') or '—'})"), encoding="utf-8", newline="\n")
@@ -371,8 +426,10 @@ def main(argv: list[str] | None = None) -> int:
     cuenta: dict[str, int] = {}
     for s in sems:
         cuenta[s["tipo"]] = cuenta.get(s["tipo"], 0) + 1
-    print(json.dumps({"semillas": str(out), "por_tipo": cuenta, "n": len(sems),
-                      "referencias": len(referencias(d))}, ensure_ascii=False))
+    refs = referencias(d, a.max_por_aspecto)
+    print(json.dumps({"semillas": str(out), "por_tipo": cuenta, "n": len(sems), "referencias": len(refs),
+                      "referencias_mejor": sum(r["mejor"] for r in refs),
+                      "referencias_con_numero": sum("numero" in r for r in refs)}, ensure_ascii=False))
     return 0
 
 

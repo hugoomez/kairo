@@ -97,10 +97,16 @@ class SemillasMotor(unittest.TestCase):
         self.assertIn("marca hueco: searched, nothing found", h["texto"])
         self.assertEqual(h["procedencia"]["celdas"], ["M1:toy|net"])
         self.assertEqual(h["procedencia"]["papers"], ["P-9001"])
-        # el mejor publicado de cada aspecto, nunca nuestro resultado ni un aspecto sin mejor
-        self.assertEqual(h["referencias"], [{"aspecto_id": "ratio", "aspecto": "approximation ratio", "valor": "0.93",
-                                             "fuente": "P-9001 §3", "paper": "P-9001",
-                                             "condiciones": {"n": "40 toy graphs"}, "comparables_en_mapa": True}])
+        # el mejor publicado de cada aspecto y los otros resultados publicados con un único número;
+        # nunca nuestro resultado
+        self.assertEqual(h["referencias"], [
+            {"id": "ratio", "aspecto_id": "ratio", "aspecto": "approximation ratio", "valor": "0.93",
+             "fuente": "P-9001 §3", "paper": "P-9001", "condiciones": {"n": "40 toy graphs"},
+             "comparables_en_mapa": True, "mejor": True, "numero": 0.93, "unidad": ""},
+            {"id": "tiempo~1", "aspecto_id": "tiempo", "aspecto": "wall time", "valor": "12 s", "fuente": "P-9002 §2",
+             "paper": "P-9002", "condiciones": {}, "comparables_en_mapa": False, "mejor": False, "numero": 12.0,
+             "unidad": "s"}])
+        self.assertEqual(sm.referencias(MAPA, max_por_aspecto=0), h["referencias"][:1])
         fr = sems[2]
         self.assertIn("ratio (approximation ratio): mejor conocido 0.93", fr["texto"])
         self.assertIn("sin mejor común", fr["texto"])
@@ -110,6 +116,16 @@ class SemillasMotor(unittest.TestCase):
         self.assertNotIn("referencias", sems[4])
         self.assertEqual(sems[-1]["dominio"], "algoritmos")
         self.assertTrue(all(s["dominio"] == "grafos" for s in sems[:-1]))
+
+    def test_numero_unico_con_unidad_o_solo_texto(self):
+        casos = {"0.93": (0.93, ""), "12 s": (12.0, "s"),
+                 "Hasta 417 cúbits inventados": (417.0, "cúbits"), "el 27 % inventado": (27.0, "%"),
+                 "0,61 en el grafo inventado K5 en 3D": (0.61, ""), "~3×10⁵ nodos": (300000.0, "nodos"),
+                 "n = 64, inventado": (64.0, ""), "visto en P-9001: 7 s": (7.0, "s"),
+                 "12 de 40": None, "entre 2,5 y 9 veces": None, "O(log n)": None, "√5/3": None, "": None,
+                 "Q ≈ 2 − exp(b·t) inventada": None, "~x^-0,41 inventado": None, "con radio ≥ 3": None}
+        for v, esperado in casos.items():
+            self.assertEqual(sm.numero_unico(v), esperado, v)
 
     def test_tope_de_tamano_del_motor(self):
         for s in sm.construir(MAPA):

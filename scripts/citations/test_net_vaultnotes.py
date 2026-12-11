@@ -38,6 +38,9 @@ class TestNet(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         net._last_call.clear()
+        no_jitter = mock.patch.object(net, "rand", lambda: 0.0)   # exact waits, unless a test says
+        no_jitter.start()
+        self.addCleanup(no_jitter.stop)
         shared = mock.patch.object(net, "SHARED_DIR", None)      # per-process spacing only, unless a test says
         shared.start()
         self.addCleanup(shared.stop)
@@ -79,6 +82,14 @@ class TestNet(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", side_effect=seq):
             self.assertEqual(net.get("https://x.test/a"), b"ok")
         self.assertEqual(self.sleeps, [5.0, 15.0])
+
+    def test_backoff_waits_get_jitter_but_retry_after_does_not(self):
+        """Up to 50 % of a backoff wait is added at random, so throttled scripts do not
+        retry in lockstep; a server's Retry-After is obeyed as given."""
+        seq = [http_error(429), http_error(429, "2"), FakeResp(b"ok")]
+        with mock.patch.object(net, "rand", lambda: 0.5), mock.patch("urllib.request.urlopen", side_effect=seq):
+            net.get("https://x.test/a")
+        self.assertEqual(self.sleeps, [6.25, 2.0])
 
     def test_three_attempts_then_raise(self):
         with mock.patch("urllib.request.urlopen", side_effect=[http_error(500)] * 3) as m:
