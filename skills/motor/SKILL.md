@@ -94,22 +94,33 @@ The engine still never reads the vault: Kairo hands it seeds and a literature se
    beaten. `estado`, `informe` and `investigar estado` show both.
 5. **Export** a winning record exactly as above (`exportar`). It enters Kairo as the
    starting claim of `hypothesis-cycle`, never as a result.
+6. **Fidelity.** A drafted problem can drift from its idea (a concrete instance turned
+   into many generated cases, an exact question into a heuristic against a weak bound).
+   `plantear` has a `fidelidad` gate and `investigar` a `fidelidad` stage. When it says
+   `deriva`, the idea's novelty check does not cover the frozen problem: quote the
+   problem's own novelty line from `investigar estado`, never the idea's.
 
 ## Rules
 
 1. **The score is the verifier's.** Never restate a candidate's quality from its
    code, its explanation or a model's opinion. Quote the archive (`estado`,
    `informe`).
-2. **A record is not a result.** `exportar` refuses unless the score reproduces
+2. **A mean is not a comparison.** A `calidad` score is the mean of a per-case scale
+   that each problem defines. Its `[escala]` says what 0, the tie with the strongest
+   known base, and 1 mean. Before saying a candidate "beats" anything, read the
+   exported note's `## Qué significa la nota` and `## Caso a caso`, and take the
+   starting claim from the per-case counts, not from mean versus reference. With no
+   `[escala]`, claim nothing beyond the drafted reference.
+3. **A record is not a result.** `exportar` refuses unless the score reproduces
    outside the loop with the same frozen problem. Its note is the *starting claim*
    for `kairo:hypothesis-cycle` (or `kairo:theorem`). From there the normal path
    applies: preregistration on fresh data, replication, `update-confidence`.
-3. **Novelty flags are for the human.** This covers both the engine's check on a
+4. **Novelty flags are for the human.** This covers both the engine's check on a
    record and the funnel's check on an idea.
    - `posible_amenaza` comes with a verbatim quote: show it.
    - `cita_no_verificada` means the judge's quote was not in the abstract, so it
      counts as nothing.
-4. **New problems** are written in the engine repo, never in this plugin. Each
+5. **New problems** are written in the engine repo, never in this plugin. Each
    needs:
    - `problema.toml`, `enunciado.md`, `verificador.py` (deterministic `check` and
      `score`) and `runner.py`;
