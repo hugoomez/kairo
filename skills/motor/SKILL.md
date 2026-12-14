@@ -99,6 +99,13 @@ The engine still never reads the vault: Kairo hands it seeds and a literature se
    `plantear` has a `fidelidad` gate and `investigar` a `fidelidad` stage. When it says
    `deriva`, the idea's novelty check does not cover the frozen problem: quote the
    problem's own novelty line from `investigar estado`, never the idea's.
+7. **State of the art.** Before freezing, `plantear` has an `estado_del_arte` gate. A
+   judge with web search and page fetch only looks for the best published result for
+   the problem and compares it with what the base achieves. A better result blocks the
+   attempt only when its quote is found, character for character, on the downloaded
+   page. On the last attempt the problem freezes anyway, with `[estado_del_arte]
+   base_por_debajo = true` in `problema.toml`. When that table is there, beating the
+   base is not a new result: compare with its `mejor_conocido`.
 
 ## Rules
 
@@ -118,8 +125,11 @@ The engine still never reads the vault: Kairo hands it seeds and a literature se
 4. **Novelty flags are for the human.** This covers both the engine's check on a
    record and the funnel's check on an idea.
    - `posible_amenaza` comes with a verbatim quote: show it.
-   - `cita_no_verificada` means the judge's quote was not in the abstract, so it
-     counts as nothing.
+   - `cita_no_verificada` means the judge's quote was not in the abstract or on the
+     downloaded page, so it counts as nothing.
+   - The record check has two passes, literature APIs and a web pass with the same
+     quote check, and reports the more severe verdict. The web pass also covers
+     repositories, release notes and blogs. Its source is in the event's `web` field.
 5. **New problems** are written in the engine repo, never in this plugin. Each
    needs:
    - `problema.toml`, `enunciado.md`, `verificador.py` (deterministic `check` and
