@@ -120,7 +120,7 @@ from verifier_packet import (  # noqa: E402
     split_frontmatter,
 )
 
-TOOL = "kairo/check_sota@1.10.0"
+TOOL = "kairo/check_sota@1.10.1"
 _LOC_PART = (rf"(?:{SUPPL}\s*)?" r"(?:§\s*[A-Za-zÁÉÍÓÚáéíóú0-9][\w.]*(?:\s*[–-]\s*§?\s*[\w.]+)?"
              r"|(?:Tabla|Table|Figura|Figure|Fig\.?|App(?:endix)?\.?|Apéndice)\s*[A-Z]?\d+(?:\.\d+)*"
              r"|(?:Eq\.?|Ec\.?|Ecuaci[oó]n|Equation)\s*\(?\s*[A-Z]?\d+\s*\)?"
@@ -174,21 +174,26 @@ BAD_STATUS = {"mismatch": "referencia en conflicto (resolution_status: mismatch)
 
 
 COVERAGE_HEADING = "Cobertura de lectura"
+VERIFICATION_HEADING = "Verificación independiente"
 
 
 def blocks(text: str) -> list[tuple[int, int, str]]:
     """(start, end, text) of each bullet or paragraph, frontmatter excluded."""
     m = re.match(r"^---\n.*?\n---\n", text, re.S)
     off = m.end() if m else 0
-    # `## Cobertura de lectura` names sections nobody read: its P-XXXX § lines are
-    # not claims, so they are never checked as citations
-    cov = re.search(r"(?m)^## " + re.escape(COVERAGE_HEADING) + r"\s*$", text)
-    cov_end = (cov.end() + (re.search(r"(?m)^## ", text[cov.end():]) or re.search(r"\Z", text[cov.end():])).start()
-               if cov else -1)
+    # `## Cobertura de lectura` names sections nobody read, and `## Verificación
+    # independiente` holds the verifiers' findings (verifications.py appends them):
+    # their P-XXXX § lines are not the map's claims, so they are never checked
+    skipped = []
+    for heading in (COVERAGE_HEADING, VERIFICATION_HEADING):
+        sec = re.search(r"(?m)^## " + re.escape(heading) + r"\s*$", text)
+        if sec:
+            nxt = re.search(r"(?m)^## ", text[sec.end():])
+            skipped.append((sec.start(), sec.end() + nxt.start() if nxt else len(text)))
     out = []
     for mm in re.finditer(r"(?:^[ \t]*[-*] .*(?:\n(?![ \t]*[-*] |\s*\n|#).*)*|^(?![ \t]*[-*] |#|\|).+(?:\n(?![ \t]*[-*] |\s*\n|#).+)*)",
                           text[off:], re.M):
-        if cov and cov.start() <= off + mm.start() < cov_end:
+        if any(a <= off + mm.start() < b for a, b in skipped):
             continue
         out.append((off + mm.start(), off + mm.end(), mm.group(0)))
     return out
