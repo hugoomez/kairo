@@ -213,7 +213,9 @@ line and listed by title in the run's `prefiltrados.md`, unless you decide one
 explicitly (see step 5). Tell the researcher that file exists: scanning its
 titles is how a badly chosen facet term shows. If **two or more** Semantic Scholar queries came back `HTTP 429`, tell
 the researcher now that a free `SEMANTIC_SCHOLAR_API_KEY` removes it (see
-**Configuración opcional**) and offer to re-run.
+**Configuración opcional**) and offer to re-run. After three `429` in a row from one
+source, `run` asks it nothing more in that run: its remaining queries are lost at once
+(`no se pidió: …` in `queries.json` and the degraded-coverage block), never hours of retries.
 
 ### 3. Snowball (citation graph)
 

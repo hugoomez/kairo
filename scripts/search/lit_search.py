@@ -194,7 +194,7 @@ import retraction  # noqa: E402
 import web_meta  # noqa: E402
 from untrusted import suspicious  # noqa: E402
 
-TOOL = "kairo/lit_search@1.7.0"
+TOOL = "kairo/lit_search@1.7.1"
 SOURCES = ("arxiv", "s2", "openalex", "crossref", "openreview", "dblp")
 # DBLP's API now sits behind an anti-bot challenge, which Kairo never works
 # around: it stays available on request but is not a default source. Crossref
@@ -1241,6 +1241,23 @@ def load(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+# A source that answers 429 to this many queries in a row (each after net.py's own
+# retries) is not asked again in the run: keyless Semantic Scholar spent hours of a
+# run losing query after query that way. The rest of its queries are lost at once,
+# listed as degraded coverage like any lost query.
+BREAKER_429 = 3
+BREAKER_FAMILY = {"s2-anchor": "s2"}           # one host, one budget
+BREAKER_KEYS = {"s2": "SEMANTIC_SCHOLAR_API_KEY", "openalex": "OPENALEX_API_KEY"}
+
+
+def breaker_reason(fam: str) -> str:
+    key = BREAKER_KEYS.get(fam)
+    why = f"no se pidió: {fam} devolvió HTTP 429 en {BREAKER_429} consultas seguidas en esta ejecución"
+    if key and not os.environ.get(key):
+        why += f" (sin {key}, la clave gratuita lo evita)"
+    return why
+
+
 def cmd_run(plan_path: Path, out: Path, vault: Path | None, fetch: Fetch, today: str) -> dict:
     plan = load_plan(plan_path)
     if out.exists() and any(out.iterdir()):
@@ -1250,8 +1267,14 @@ def cmd_run(plan_path: Path, out: Path, vault: Path | None, fetch: Fetch, today:
     until = plan.get("to") or today
     queries = build_queries(plan, until)
     records = []
+    in_a_row: dict[str, int] = {}
     for q in queries:
+        fam = BREAKER_FAMILY.get(q["source"], q["source"])
+        if in_a_row.get(fam, 0) >= BREAKER_429:
+            q.update(total=None, fetched=0, raw=[], error=breaker_reason(fam))
+            continue
         records.extend(run_exhaustive(q, plan, raw, fetch, until))
+        in_a_row[fam] = in_a_row.get(fam, 0) + 1 if (q.get("error") or "").startswith("HTTP 429") else 0
     cands = dedup(records)
     filled = enrich_abstracts(cands, plan, raw, queries, fetch) if plan.get("enrich", True) else 0
     mark_in_vault(cands, known_vault_keys(vault))
