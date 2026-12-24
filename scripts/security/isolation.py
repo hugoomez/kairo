@@ -79,6 +79,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from send_guard import _RECURSIVE, SHELL_READER, SKIP_DIRS  # noqa: E402  (one reader list for both guards)
 
 ISOLATED_AGENTS = frozenset({"fresh-verifier", "devils-advocate", "novelty-judge", "screener", "pr-historian"})
+# Agents whose answer the SubagentStop hook also stores although they read notes,
+# not packets: their answer (a card of quotes) is long, and a map dispatches one
+# per paper, so it must reach its script without passing through the session.
+# The answer is the last message of theirs that carries a ```json block; their
+# final message is then one line (see agents/paper-carder.md).
+STORED_REPLY_AGENTS = frozenset({"paper-carder"})
 PACKET_NAME = re.compile(r"^[0-9a-f]{64}\.md$")
 RECEIPTS = "packet-reads.jsonl"
 PAPER_NAME = re.compile(r"^P-\d{4,5}\b.*\.md$", re.I)
@@ -240,14 +246,30 @@ def _transcript_model(transcript: Path) -> str | None:
     return model
 
 
+def _last_json_text(transcript: Path) -> str:
+    """The last assistant text of the transcript that carries a ```json block."""
+    found = ""
+    for msg in _assistant_messages(transcript):
+        content = msg.get("content")
+        parts = [content] if isinstance(content, str) else [
+            b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
+        joined = "".join(parts).strip()
+        if "```json" in joined:
+            found = joined
+    return found
+
+
 def capture_reply(event: dict) -> dict | None:
-    """SubagentStop: keep an isolated agent's final answer, tied to the packets it read."""
+    """SubagentStop: keep an isolated agent's final answer, tied to the packets it read
+    (or, for a STORED_REPLY_AGENTS agent, its last JSON answer, tied to the paper it names)."""
     name = agent_name(event)
     aid = event.get("agent_id")
-    if name not in ISOLATED_AGENTS or not aid:
+    if name not in ISOLATED_AGENTS | STORED_REPLY_AGENTS or not aid:
         return None
     text = str(event.get("last_assistant_message") or "").strip()
     transcript = Path(str(event["agent_transcript_path"])) if event.get("agent_transcript_path") else None
+    if name in STORED_REPLY_AGENTS and "```json" not in text and transcript:
+        text = _last_json_text(transcript) or text
     if not text and transcript:
         text = _last_assistant_text(transcript)
     if not text:
@@ -261,6 +283,10 @@ def capture_reply(event: dict) -> dict | None:
     (d / f"{sha}.txt").write_bytes(data)
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "agent_type": name, "agent_id": aid,
            "packets": packets, "reply_sha256": sha, "model": model}
+    if name in STORED_REPLY_AGENTS:
+        obj = json_of(text)
+        if isinstance(obj, dict) and isinstance(obj.get("paper"), str):
+            rec["paper"] = obj["paper"].strip()
     with open(state_dir() / REPLIES, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return rec
@@ -297,6 +323,29 @@ def replies(packet_sha: str, agent: str | None = None) -> list[dict]:
         if agent is not None and r.get("agent_type") != agent.rsplit(":", 1)[-1]:
             continue
         r.setdefault("model", None)            # stored before the model was recorded
+        try:
+            r["text"] = (replies_dir() / f"{r['reply_sha256']}.txt").read_text(encoding="utf-8")
+        except OSError:
+            continue
+        out.append(r)
+    return out
+
+
+def paper_replies(paper: str, agent: str = "paper-carder") -> list[dict]:
+    """The stored answers of `agent` about paper `paper` (P-XXXX), oldest first,
+    each with its `text` and `model`."""
+    f = state_dir() / REPLIES
+    if not f.is_file():
+        return []
+    out = []
+    for raw in f.read_text(encoding="utf-8").splitlines():
+        try:
+            r = json.loads(raw)
+        except ValueError:
+            continue
+        if r.get("agent_type") != agent or r.get("paper") != paper:
+            continue
+        r.setdefault("model", None)
         try:
             r["text"] = (replies_dir() / f"{r['reply_sha256']}.txt").read_text(encoding="utf-8")
         except OSError:

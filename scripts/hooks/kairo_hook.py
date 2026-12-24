@@ -422,7 +422,7 @@ def session_end(payload: dict) -> int:
 
 def subagent_stop(payload: dict) -> int:
     import isolation
-    if isolation.agent_name(payload) not in isolation.ISOLATED_AGENTS:
+    if isolation.agent_name(payload) not in isolation.ISOLATED_AGENTS | isolation.STORED_REPLY_AGENTS:
         return 0
     try:
         rec = isolation.capture_reply(payload)

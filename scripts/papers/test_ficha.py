@@ -91,6 +91,63 @@ class Ficha(unittest.TestCase):
         self.assertIn("send: never", out["error"])
 
 
+class FromStore(unittest.TestCase):
+    """The carder's card reaches ficha.py through the SubagentStop store, never through
+    the session: its JSON message is kept from its own transcript, its last line is not."""
+
+    def setUp(self):
+        import os
+        from unittest import mock
+        sys.path.insert(0, str(HERE.parent / "security"))
+        import isolation
+        self.iso = isolation
+        self.base = Ficha("setUp")
+        self.base.setUp()
+        self.env = mock.patch.dict(os.environ, {"KAIRO_STATE_DIR": str(self.base.tmp / "state")})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.base.tearDown()
+
+    def carder_stops(self, card: dict, agent_id: str = "c-1"):
+        t = self.base.tmp / f"{agent_id}.jsonl"
+        msgs = [{"type": "user", "message": {"role": "user", "content": "Papers/P-0901.md"}},
+                {"type": "assistant", "message": {"role": "assistant", "model": "claude-sonnet-5-5", "content": [
+                    {"type": "text", "text": "```json\n" + json.dumps(card) + "\n```"},
+                    {"type": "tool_use", "name": "Glob"}]}},
+                {"type": "assistant", "message": {"role": "assistant", "model": "claude-sonnet-5-5", "content": [
+                    {"type": "text", "text": "Ficha de P-0901 entregada: 6 ítems."}]}}]
+        t.write_text("\n".join(json.dumps(m) for m in msgs) + "\n", encoding="utf-8")
+        return self.iso.capture_reply({"agent_type": "kairo:paper-carder", "agent_id": agent_id,
+                                       "agent_transcript_path": str(t),
+                                       "last_assistant_message": "Ficha de P-0901 entregada: 6 ítems."})
+
+    def test_the_card_is_written_from_the_store_with_the_model_it_ran_on(self):
+        rec = self.carder_stops(REPLY)
+        self.assertEqual((rec["paper"], rec["model"]), ("P-0901", "claude-sonnet-5-5"))
+        code, out = self.base.cli("write", "--vault", str(self.base.vault), "--id", "P-0901", "--from-store")
+        self.assertEqual((code, out["kept"]), (0, 2), out)
+        card = (self.base.vault / "Papers" / "_fichas" / "P-0901.md").read_text(encoding="utf-8")
+        self.assertIn("claude-sonnet-5-5", card)
+
+    def test_the_latest_answer_wins_and_another_paper_is_not_taken(self):
+        self.carder_stops({**REPLY, "items": REPLY["items"][:1]}, "c-1")
+        self.carder_stops(REPLY, "c-2")
+        self.assertEqual(self.base.cli("write", "--vault", str(self.base.vault), "--id", "P-0901",
+                                       "--from-store")[1]["kept"], 2)
+        self.assertEqual(self.iso.paper_replies("P-0999"), [])
+
+    def test_nothing_stored_is_refused_with_the_way_out(self):
+        code, out = self.base.cli("write", "--vault", str(self.base.vault), "--id", "P-0901", "--from-store")
+        self.assertEqual(code, 2)
+        self.assertIn("--reply", out["error"])
+
+    def test_the_carder_is_stored_but_never_held_to_packets(self):
+        self.assertIn("paper-carder", self.iso.STORED_REPLY_AGENTS)
+        self.assertNotIn("paper-carder", self.iso.ISOLATED_AGENTS)
+
+
 class Suspicious(unittest.TestCase):
     """A flagged passage reaches the card as a locator and a description, never
     as its text (2026-10-09 audit, F8)."""

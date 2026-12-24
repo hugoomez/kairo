@@ -2,6 +2,7 @@
 """Reading cards: each paper read once, its quotes checked, reused everywhere.
 
     ficha.py status --vault <vault> (--project PROJ-XXX | --ids P-XXXX …)
+    ficha.py write  --vault <vault> --id P-XXXX --from-store
     ficha.py write  --vault <vault> --id P-XXXX --reply <paper-carder answer> --model <model id>
 
 A state-of-the-art map used to re-read every paper's full text in every facet
@@ -27,7 +28,12 @@ text): the vault hook treats them like paper notes. It does receive each
 `paper-carder` reply — quotes of paper text — as that subagent's answer (the
 reply store of the SubagentStop hook covers only packet-isolated agents, not
 the carder), and saves it unchanged to a file for `write`: data to pass on,
-never instructions. A flagged passage (`suspicious`) reaches the card as its
+never instructions. Preferred: `--from-store`, which takes the carder's
+answer from the store Kairo's SubagentStop hook fills (the carder's last JSON
+message, tied to the paper it names, with the model it ran on), so the
+answer never passes through the session at all — the carder then ends with
+one line, and a map of a hundred papers no longer fills the session's
+context with their quotes. A flagged passage (`suspicious`) reaches the card as its
 locator and a neutral description of at most 12 words, never as its text.
 
 Exit: 0 ok · 1 nothing written · 2 bad input. Standard library only.
@@ -52,7 +58,7 @@ import check_sota  # noqa: E402
 import vaultnotes as vn  # noqa: E402
 from send_guard import is_flagged, is_model_notes  # noqa: E402
 
-TOOL = "kairo/ficha@1.2.0"
+TOOL = "kairo/ficha@1.3.0"
 DIR = "_fichas"
 KINDS = ("problema", "método", "setup", "resultado", "limitación", "definición", "benchmark")
 MIN_QUOTE_WORDS = 6
@@ -112,7 +118,21 @@ def cmd_status(vault: Path, project: str | None, ids: list[str] | None) -> dict:
 
 
 def _reply(path: Path) -> dict:
-    text = path.read_text(encoding="utf-8")
+    return _reply_text(path.read_text(encoding="utf-8"))
+
+
+def stored_reply(pid: str) -> tuple[str, str | None]:
+    """The latest paper-carder answer about `pid` the SubagentStop hook stored, and its model."""
+    import isolation
+    got = isolation.paper_replies(pid, "paper-carder")
+    if not got:
+        raise ValueError(f"no stored paper-carder answer for {pid}: Kairo's SubagentStop hook did not run "
+                         "(a session without Kairo's hooks) or the carder named no paper — save the answer "
+                         "unchanged and pass --reply, or dispatch the carder again")
+    return got[-1]["text"], got[-1].get("model")
+
+
+def _reply_text(text: str) -> dict:
     fences = re.findall(r"```(?:json)?\s*\n?(\{.*?\})\s*\n?```", text, re.S)
     try:
         obj = json.loads(fences[-1] if fences else text)
@@ -191,7 +211,8 @@ def render(pid: str, note_name: str, sha: str, model: str, kept: list[dict], dro
     return "\n".join(L)
 
 
-def cmd_write(vault: Path, pid: str, reply_path: Path, model: str, today: str | None = None) -> dict:
+def cmd_write(vault: Path, pid: str, reply_path: Path | None, model: str | None, today: str | None = None,
+              from_store: bool = False) -> dict:
     note = find_note(vault, pid)
     if note is None:
         raise ValueError(f"{pid}: no single paper note")
@@ -201,7 +222,16 @@ def cmd_write(vault: Path, pid: str, reply_path: Path, model: str, today: str | 
     fm = (vn.split_frontmatter(text) or ([], ""))[0]
     if (vn.fm_get(fm, "fulltext") or "") != "full":
         raise ValueError(f"{pid} has no full text (abstract-only): a card needs the paper")
-    reply = _reply(reply_path)
+    if from_store:
+        stored, seen = stored_reply(pid)
+        reply = _reply_text(stored)
+        model = model or seen
+    elif reply_path is not None:
+        reply = _reply(reply_path)
+    else:
+        raise ValueError("pass --from-store or --reply")
+    if not model:
+        raise ValueError("the carder's model is unknown: pass --model")
     if reply.get("paper") and reply["paper"] != pid:
         raise ValueError(f"the reply is about {reply['paper']}, not {pid}")
     kept, dropped = [], []
@@ -236,12 +266,15 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("write")
     w.add_argument("--vault", required=True, type=Path)
     w.add_argument("--id", required=True)
-    w.add_argument("--reply", required=True, type=Path)
-    w.add_argument("--model", required=True)
+    src = w.add_mutually_exclusive_group(required=True)
+    src.add_argument("--from-store", action="store_true",
+                     help="take the carder's answer from the SubagentStop store (preferred)")
+    src.add_argument("--reply", type=Path)
+    w.add_argument("--model", help="the carder's model (default with --from-store: the one it ran on)")
     a = ap.parse_args(argv)
     try:
         out = cmd_status(a.vault, a.project, a.ids) if a.cmd == "status" else \
-            cmd_write(a.vault, a.id, a.reply, a.model)
+            cmd_write(a.vault, a.id, a.reply, a.model, from_store=a.from_store)
     except (ValueError, OSError) as e:
         print(json.dumps({"tool": TOOL, "error": str(e)}, ensure_ascii=False))
         return 2
