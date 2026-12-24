@@ -120,7 +120,7 @@ from verifier_packet import (  # noqa: E402
     split_frontmatter,
 )
 
-TOOL = "kairo/check_sota@1.10.1"
+TOOL = "kairo/check_sota@1.11.0"
 _LOC_PART = (rf"(?:{SUPPL}\s*)?" r"(?:§\s*[A-Za-zÁÉÍÓÚáéíóú0-9][\w.]*(?:\s*[–-]\s*§?\s*[\w.]+)?"
              r"|(?:Tabla|Table|Figura|Figure|Fig\.?|App(?:endix)?\.?|Apéndice)\s*[A-Z]?\d+(?:\.\d+)*"
              r"|(?:Eq\.?|Ec\.?|Ecuaci[oó]n|Equation)\s*\(?\s*[A-Z]?\d+\s*\)?"
@@ -824,9 +824,38 @@ def section_text(text: str, heading: str | None) -> str:
 MAX_PACKET_CHARS = 150_000          # ~40k tokens: one verifier reads a part whole, never a truncated one
 
 
+_BULLET = re.compile(r"^([ \t]*)[-*] ")
+# the bullets a nested line sits under, as the packet shows them before it
+UNDER = re.compile(r"^\(bajo «[^»]*»\) ")
+
+
+def _context(flat: str) -> str:
+    """A parent bullet as context: its words without its citations (they are not
+    this line's evidence) and without «» (the packet's own delimiter)."""
+    t = CITE.sub("", re.sub(r"^[-*] ", "", flat)).replace("«", "").replace("»", "")
+    return re.sub(r"[\s—;,.]+$", "", t).strip()[:240]
+
+
 def section_claims(text: str, heading: str | None) -> list[str]:
+    """Every cited sentence of the section. A nested bullet is prefixed with the
+    bullets it sits under: «Conclusión (inferencia): P-0101 §3; P-0102 §4» says
+    nothing on its own — its claim is the uncited bullet above it."""
     body = section_text(text, heading)
-    claims = [" ".join(b.split()) for _, _, b in blocks(body) if CITE.search(b)]
+    claims = []
+    stack: list[tuple[int, str]] = []
+    for _, _, b in blocks(body):
+        flat = " ".join(b.split())
+        m = _BULLET.match(b)
+        if m:
+            ind = len(m.group(1).expandtabs(4))
+            while stack and stack[-1][0] >= ind:
+                stack.pop()
+            ctx = [t for _, t in stack if t]
+            stack.append((ind, _context(flat)))
+        else:
+            stack, ctx = [], []
+        if CITE.search(b):
+            claims.append(f"(bajo «{' › '.join(ctx)}») {re.sub(r'^[-*] ', '', flat)}" if ctx else flat)
     return claims + [t["row"].strip() for t in tables(body) if CITE.search(t["row"])]
 
 
@@ -881,6 +910,7 @@ def support_packet(vault: str, text: str, label: str, heading: str | None,
     out += render_justification(vault, text_claims, manifest) if claims else ["(ninguna frase citada)", ""]
     ctx_lines = []
     for i, c in enumerate(claims, 1):
+        c = UNDER.sub("", c)                 # the parent's words are context, not this line's figures
         toks = numbers(c)
         if not toks:
             continue

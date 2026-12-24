@@ -220,6 +220,23 @@ class CheckSota(unittest.TestCase):
             self.assertEqual(st["sha256"], hashlib.sha256(data).hexdigest())
             self.assertEqual(Path(st["path"]).parent, self.vault / "state" / "packets")
 
+    def test_a_nested_line_carries_the_bullet_it_sits_under(self):
+        # a sub-bullet that only lists citations ("Conclusión (inferencia): …") says
+        # nothing on its own: its claim is the uncited bullet above it
+        self.write("## X\n\n- *El decodificador de juguete es rápido:*\n"
+                   "  - Umbral del 1.1% a distancia 15 — P-0101 §3.2\n"
+                   "  - Conclusión (inferencia): P-0101 §3.2; P-0101 Tabla 2.\n"
+                   "- Otra afirmación suelta — P-0101 §3.2\n")
+        packet = self.vault / "packet.md"
+        code, out = self.run_cli("--packet", str(packet), "--section", "X")
+        self.assertEqual(code, 0, out)
+        text = packet.read_text(encoding="utf-8")
+        self.assertIn("(bajo «*El decodificador de juguete es rápido:*») Conclusión (inferencia): P-0101 §3.2", text)
+        self.assertIn("(bajo «*El decodificador de juguete es rápido:*») Umbral del 1.1%", text)
+        self.assertNotIn("(bajo «*El decodificador de juguete es rápido:*») Otra afirmación", text)
+        self.assertIn("- Afirmación 1: «1.1%» →", text)
+        self.assertEqual(out["assertions"], 3)
+
     def test_the_packet_says_where_each_figure_appears_in_the_source(self):
         packet = self.vault / "packet.md"
         code, out = self.run_cli("--packet", str(packet), "--section", "Lo establecido vs. lo debatido")
