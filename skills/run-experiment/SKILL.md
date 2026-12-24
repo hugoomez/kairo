@@ -391,6 +391,19 @@ python ${CLAUDE_PLUGIN_ROOT}/scripts/analysis/two_proportion_test.py X1 N1 X2 N2
 
 Take `risk_difference` / `cohens_h`, `p_value`, and `verdict` verbatim.
 
+**`analysis_plan: frequentist`, `metric_kind: one_proportion`** — one rate
+against the frozen p0 (no control group):
+
+```
+python ${CLAUDE_PLUGIN_ROOT}/scripts/analysis/one_proportion_test.py X N \
+    --p0 <frozen p0> --alpha <frozen alpha> \
+    --direction <increase|decrease from the frozen prediction> \
+    --min-effect <frozen T_apoyo> --floor-effect <frozen T_refuta> --json
+```
+
+Take `p_hat`, `effect`, `ci`, `p_value` and `verdict` verbatim; `effect` and
+`se` are what `combine_effects.py` pools.
+
 **`analysis_plan: frequentist`, `metric_kind: continuous`** — the difference of
 means, on the per-seed (per-run) values the code wrote:
 
@@ -567,6 +580,7 @@ After the result is recorded (and after `update-confidence` returns, when step
   verdict.
 - **Calling the wrong script for the frozen `analysis_plan` / `metric_kind`.**
   `frequentist` -> `two_proportion_test.py` (proportion) or
+  `one_proportion_test.py` (one_proportion) or
   `mean_difference.py` (continuous) or `logistic_contrast.py` (logistic
   contrast); `bayesian` -> `bayes_factor_proportions.py`.
   The frozen fields decide which one runs, not which one is more familiar

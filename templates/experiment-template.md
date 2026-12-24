@@ -39,6 +39,10 @@ tier: <ligero | completo>
 analysis_plan: <frequentist | bayesian>
 # metric_kind — what the primary metric is (absent = proportion):
 #   proportion  successes / trials        -> the two scripts above
+#   one_proportion  successes / trials in ONE sample against a rate p0 frozen
+#               in the plan (no control group) -> frequentist only:
+#               scripts/analysis/one_proportion_test.py (exact binomial,
+#               thresholds on p_hat - p0). No bayesian script exists for it.
 #   continuous  a value per seed or run (accuracy, loss, throughput, time,
 #               speedup)                  -> frequentist only:
 #               scripts/analysis/mean_difference.py (Welch or --paired t; --log
@@ -47,7 +51,7 @@ analysis_plan: <frequentist | bayesian>
 #               factors move its log-odds ("A matters more than B") -> frequentist
 #               only: scripts/analysis/logistic_contrast.py (bootstrap CI of
 #               D = |move A| - |move B|). No bayesian script exists for it.
-metric_kind: <proportion | continuous | logistic_contrast>
+metric_kind: <proportion | one_proportion | continuous | logistic_contrast>
 status: <preregistered | running | completed>
 # frozen_at — timestamp when the preregistration was frozen (before any code ran)
 frozen_at: <YYYY-MM-DDTHH:MM:SSZ>

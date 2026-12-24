@@ -278,7 +278,13 @@ python ${CLAUDE_PLUGIN_ROOT}/scripts/analysis/sample_size.py \
     --p1 <baseline> --p2 <smallest meaningful> --alpha <alpha> --power <power> --json
 ```
 
-(or `--h <h>` if the effect is given directly). For a **continuous** metric
+(or `--h <h>` if the effect is given directly). For **one proportion
+against a fixed rate** (`metric_kind: one_proportion`, below: no control
+group, p0 frozen here) add `--one-sample` with `--p1 <p0>` and `--p2 <the
+smallest rate that would still count>`; N is then the sample, `n_total`.
+Before `sample_size.py` 1.2.0 a two-group N was half the required size: a
+two-group `completo` plan sized with an older version is underpowered — say
+so and recompute. For a **continuous** metric
 (`metric_kind: continuous`, below) give the SESOI as Cohen's `d` — the
 smallest meaningful difference divided by the expected SD across seeds, the
 SD taken from a pilot, a rung or the cited paper and named — with
@@ -289,7 +295,10 @@ domain-judgement-chosen figure. Record the exact command, its output, and the
 SESOI/alpha/power inputs in `## Plan de análisis` (step 3b).
 
 **c. Metric kind and analysis plan.** First the kind of primary metric —
-`metric_kind: proportion` (successes out of trials), `metric_kind:
+`metric_kind: proportion` (successes out of trials, two groups),
+`metric_kind: one_proportion` (successes out of trials in ONE sample, against
+a rate p0 fixed in the plan — "at least 30% of the programs fail"; the
+thresholds are on p̂ − p0), `metric_kind:
 continuous` (one value per seed or run: accuracy, loss, throughput, time to
 solution, speedup) or `metric_kind: logistic_contrast` (a 0/1 outcome per run,
 where the claim says one factor moves its log-odds more than another —
@@ -297,10 +306,10 @@ where the claim says one factor moves its log-odds more than another —
 researcher: `frequentist` (default) or `bayesian`. Set both fields in
 frontmatter. The script each pair runs:
 
-| `analysis_plan` | `proportion` | `continuous` | `logistic_contrast` |
-|---|---|---|---|
-| `frequentist` | `two_proportion_test.py` | `mean_difference.py` — Welch's t, `--paired` when both arms share seeds, `--log` for a ratio (speedup, throughput, time: thresholds then are ratios, e.g. `T_apoyo` 1.10 = 10 % better) | `logistic_contrast.py` — `--a NAME:FROM:TO --b NAME:FROM:TO` fix the two moves, thresholds are on D = \|move a\| − \|move b\| in log-odds |
-| `bayesian` | `bayes_factor_proportions.py` | **none** — say so and use `frequentist`; never freeze a plan no script can apply | **none** — same |
+| `analysis_plan` | `proportion` | `one_proportion` | `continuous` | `logistic_contrast` |
+|---|---|---|---|---|
+| `frequentist` | `two_proportion_test.py` | `one_proportion_test.py` — exact binomial against the frozen `--p0`, Clopper-Pearson CI; `T_apoyo` / `T_refuta` are on p̂ − p0 | `mean_difference.py` — Welch's t, `--paired` when both arms share seeds, `--log` for a ratio (speedup, throughput, time: thresholds then are ratios, e.g. `T_apoyo` 1.10 = 10 % better) | `logistic_contrast.py` — `--a NAME:FROM:TO --b NAME:FROM:TO` fix the two moves, thresholds are on D = \|move a\| − \|move b\| in log-odds |
+| `bayesian` | `bayes_factor_proportions.py` | **none** — say so and use `frequentist` | **none** — say so and use `frequentist`; never freeze a plan no script can apply | **none** — same |
 
 For `logistic_contrast`, freeze in `## Plan de análisis` everything the script
 takes as input: the outcome and predictor columns, both moves, `--ridge`,
@@ -736,6 +745,8 @@ disclosed as such when results are reported.
   `bayesian` mechanical test, run by `run-experiment` step 5.
 - `${CLAUDE_PLUGIN_ROOT}/scripts/analysis/mean_difference.py` — the
   `frequentist` test for `metric_kind: continuous` (step 1c).
+- `${CLAUDE_PLUGIN_ROOT}/scripts/analysis/one_proportion_test.py` — the
+  `frequentist` test for `metric_kind: one_proportion` (step 1c).
 - `paper-to-tool` — builds the validated `Tools/P-XXXX/<method>` tools that
   step 3f uses or offers; `TOOL.md`'s `## Especificación exacta` is what
   step 3f copies into `## Variables`.

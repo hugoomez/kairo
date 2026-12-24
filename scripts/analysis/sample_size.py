@@ -16,16 +16,25 @@ Standard library only (uses `statistics.NormalDist`, the same facility
 
 Method -- normal approximation (Cohen, 1988):
     h = 2*asin(sqrt(p2)) - 2*asin(sqrt(p1))          (if --p1/--p2 given)
-    n_per_group = ceil( ((z_(alpha/2) + z_power) / h) ** 2 )
+    two groups:  n_per_group = ceil( 2 * ((z_(alpha/2) + z_power) / h) ** 2 )
+    one sample:  n           = ceil(     ((z_(alpha/2) + z_power) / h) ** 2 )
+                 (--one-sample: one rate against a fixed p0 = --p1, the
+                 design one_proportion_test.py analyses)
+
+The arcsine transform has variance 1/n, so a difference of two groups has
+2/n. Before 1.2.0 the two-group N lacked the factor 2 and was half the
+required size (197 per group for h = 0.2 instead of 393): a two-group
+`completo` preregistration sized with an older version is underpowered.
 
 This is an approximation (not an exact noncentral-distribution solve) -- the
 same kind of documented approximation `combine_effects.py` makes for its own
-default method. It matches standard reference tables (e.g. Cohen 1988 Table
-6.4.2: h=0.2, alpha=.05 two-sided, power=.80 -> n=197 per group).
+default method. It matches Cohen (1988) Table 6.4.1: h=0.2, alpha=.05
+two-sided, power=.80 -> n=392 per group (393 here: ceiling, no rounding).
 
 Usage:
     python sample_size.py --p1 0.50 --p2 0.60 --alpha 0.05 --power 0.80 --json
     python sample_size.py --h 0.2 --alpha 0.05 --power 0.80 --json
+    python sample_size.py --p1 0.10 --p2 0.30 --one-sample --alpha 0.05 --power 0.90 --json
     python sample_size.py --version
 
 --p2 is the smallest treatment rate that would still count as meaningful
@@ -43,7 +52,7 @@ import math
 import sys
 from statistics import NormalDist
 
-__version__ = "1.1.0"   # 1.1.0: --d (Cohen's d) for a continuous metric, --paired
+__version__ = "1.2.0"   # 1.2.0: two-group N had no factor 2 (half the N); --one-sample. 1.1.0: --d, --paired
 METHOD = "a-priori power analysis via Cohen's h (arcsine effect size, normal approximation)"
 
 _N = NormalDist()
@@ -56,8 +65,9 @@ def cohens_h(p1: float, p2: float) -> float:
     return 2.0 * math.asin(math.sqrt(p2)) - 2.0 * math.asin(math.sqrt(p1))
 
 
-def required_n(h: float, alpha: float, power: float) -> dict:
-    """Required N per arm for a two-sided test at the given alpha/power."""
+def required_n(h: float, alpha: float, power: float, one_sample: bool = False) -> dict:
+    """Required N per arm (two groups) or N (one sample against a fixed rate) for a
+    two-sided test at the given alpha/power."""
     if h == 0.0:
         raise ValueError("effect size h must be non-zero (p1 and p2 cannot be equal)")
     if not (0.0 < alpha < 1.0):
@@ -67,7 +77,12 @@ def required_n(h: float, alpha: float, power: float) -> dict:
 
     z_alpha2 = _N.inv_cdf(1.0 - alpha / 2.0)
     z_power = _N.inv_cdf(power)
-    n_per_group = math.ceil(((z_alpha2 + z_power) / abs(h)) ** 2)
+    base = ((z_alpha2 + z_power) / abs(h)) ** 2
+    if one_sample:
+        n = math.ceil(base)
+        return {"h": h, "alpha": alpha, "power": power, "z_alpha2": z_alpha2, "z_power": z_power,
+                "one_sample": True, "n_per_group": n, "n_total": n}
+    n_per_group = math.ceil(2.0 * base)
 
     return {
         "h": h,
@@ -116,6 +131,8 @@ def main(argv=None) -> int:
     effect_group.add_argument("--d", type=float,
                               help="a continuous metric's smallest effect of interest as Cohen's d "
                                    "(d_z with --paired): SESOI / the expected SD")
+    parser.add_argument("--one-sample", action="store_true", dest="one_sample",
+                        help="with --p1/--p2 or --h: one rate against a fixed p0 (= --p1); N is the sample")
     parser.add_argument("--paired", action="store_true",
                         help="with --d: a paired design (same seeds in both arms); N is pairs")
 
@@ -158,7 +175,7 @@ def main(argv=None) -> int:
     h = args.h if args.h is not None else cohens_h(args.p1, args.p2)
 
     try:
-        result = required_n(h, args.alpha, args.power)
+        result = required_n(h, args.alpha, args.power, args.one_sample)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -169,8 +186,11 @@ def main(argv=None) -> int:
     print(f"Cohen's h: {result['h']:+.6f}")
     print(f"alpha (two-sided) = {args.alpha:g}  ->  z_alpha/2 = {result['z_alpha2']:.4f}")
     print(f"power = {args.power:g}  ->  z_power = {result['z_power']:.4f}")
-    print(f"required N per group: {result['n_per_group']}")
-    print(f"required N total: {result['n_total']}")
+    if args.one_sample:
+        print(f"required N (one sample against p0): {result['n_total']}")
+    else:
+        print(f"required N per group: {result['n_per_group']}")
+        print(f"required N total: {result['n_total']}")
 
     if args.json:
         payload = dict(result)

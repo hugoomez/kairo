@@ -73,7 +73,8 @@ ESTIMATORS = {
 ANALYSIS_SCRIPTS = {("frequentist", "proportion"): "two_proportion_test",
                     ("bayesian", "proportion"): "bayes_factor_proportions",
                     ("frequentist", "continuous"): "mean_difference",
-                    ("frequentist", "logistic_contrast"): "logistic_contrast"}
+                    ("frequentist", "logistic_contrast"): "logistic_contrast",
+                    ("frequentist", "one_proportion"): "one_proportion_test"}
 
 
 class AuditError(Exception):

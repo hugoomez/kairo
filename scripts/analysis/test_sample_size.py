@@ -26,12 +26,25 @@ class TestCohensH(unittest.TestCase):
 
 class TestRequiredN(unittest.TestCase):
     def test_cohen_1988_reference_table_value(self):
-        # Cohen (1988) Table 6.4.2: h=0.2, alpha=.05 two-sided, power=.80
-        # -> n=197 per group. This is an independently documented textbook
-        # value, not derived from this script's own formula.
+        # Cohen (1988) Table 6.4.1: h=0.2, alpha=.05 two-sided, power=.80
+        # -> n=392 per group (the ceiling of 392.4 is 393). Two groups: the
+        # arcsine difference has variance 2/n. Same scale as d = 0.2 -> 393.
         result = required_n(0.2, 0.05, 0.80)
-        self.assertEqual(result["n_per_group"], 197)
-        self.assertEqual(result["n_total"], 394)
+        self.assertEqual(result["n_per_group"], 393)
+        self.assertEqual(result["n_total"], 786)
+
+    def test_two_groups_need_twice_one_sample(self):
+        # 0.5 vs 0.6, power .80: ~388 per group (the textbook two-proportion N)
+        h = cohens_h(0.5, 0.6)
+        self.assertIn(required_n(h, 0.05, 0.80)["n_per_group"], (388, 389))
+        one = required_n(h, 0.05, 0.80, one_sample=True)
+        self.assertEqual((one["n_total"], one["one_sample"]), (one["n_per_group"], True))
+        self.assertIn(one["n_total"], (194, 195))
+
+    def test_one_sample_against_a_fixed_rate(self):
+        # 30% against 10%, alpha .05 two-sided, power .90 -> 40
+        h = cohens_h(0.10, 0.30)
+        self.assertEqual(required_n(h, 0.05, 0.90, one_sample=True)["n_total"], 40)
 
     def test_larger_effect_needs_fewer_subjects(self):
         small = required_n(0.2, 0.05, 0.80)["n_per_group"]
