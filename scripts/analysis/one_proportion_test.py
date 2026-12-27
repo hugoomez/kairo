@@ -43,7 +43,8 @@ import json
 import math
 import sys
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"   # 1.0.1: thresholds compared with a 1e-9 tolerance (12/40 - 0.10 is 0.19999999999999998); upper tail summed directly
+EPS = 1e-9
 METHOD = "exact one-sample binomial test (doubled tail), Clopper-Pearson interval"
 
 
@@ -66,8 +67,13 @@ def cdf(x: int, n: int, p: float) -> float:
 
 
 def sf(x: int, n: int, p: float) -> float:
-    """P(X >= x) for X ~ Bin(n, p)."""
-    return 1.0 - cdf(x - 1, n, p) if x > 0 else 1.0
+    """P(X >= x) for X ~ Bin(n, p), summed over the upper tail (1 - cdf loses
+    every digit once the tail is below ~1e-16)."""
+    if x <= 0:
+        return 1.0
+    if x > n:
+        return 0.0
+    return min(1.0, math.fsum(math.exp(_log_pmf(k, n, p)) for k in range(x, n + 1)))
 
 
 def _bisect(f, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -118,9 +124,11 @@ def classify(stats: dict, direction: str | None, min_effect: float | None,
     eff = stats["effect"]
     correct = eff * (1.0 if direction == "increase" else -1.0) > 0.0
     mag = abs(eff)
-    if stats["significant"] and correct and mag >= min_effect:
+    # p_hat - p0 is a float difference: 12/40 - 0.10 = 0.19999999999999998, so a frozen
+    # T_apoyo of 0.20 must still be reached at p_hat = 0.30
+    if stats["significant"] and correct and mag >= min_effect - EPS:
         return "apoya"
-    if not stats["significant"] or not correct or mag <= floor_effect:
+    if not stats["significant"] or not correct or mag <= floor_effect + EPS:
         return "refuta"
     return "inconcluso"
 

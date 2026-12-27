@@ -55,6 +55,24 @@ class Verdict(unittest.TestCase):
         self.assertEqual(opt.classify(s, None, None, 0.0), "significativo")
 
 
+class FloatEdges(unittest.TestCase):
+    def test_a_threshold_equal_to_the_effect_is_reached(self):
+        # 12/40 - 0.10 = 0.19999999999999998 in floating point
+        s = opt.one_proportion_test(12, 40, 0.1, 0.05)
+        self.assertEqual(opt.classify(s, "increase", 0.20, 0.05), "apoya")
+        s = opt.one_proportion_test(6, 40, 0.1, 0.05)       # 0.15 - 0.10 at the floor
+        self.assertEqual(opt.classify(s, "increase", 0.20, 0.05), "refuta")
+
+    def test_a_far_tail_keeps_its_digits(self):
+        p = opt.one_proportion_test(30, 40, 0.1, 0.05)["p_value"]
+        self.assertGreater(p, 0.0)
+        self.assertLess(p, 1e-15)
+        # direct check: 2 * sum_{k>=30} C(40,k) .1^k .9^(40-k)
+        import math
+        exact = 2 * sum(math.comb(40, k) * 0.1 ** k * 0.9 ** (40 - k) for k in range(30, 41))
+        self.assertAlmostEqual(p / exact, 1.0, places=9)
+
+
 class Cli(unittest.TestCase):
     def test_json_line(self):
         buf = io.StringIO()
