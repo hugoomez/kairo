@@ -58,7 +58,7 @@ sys.path.insert(0, str(HERE.parent / "traces"))
 sys.path.insert(0, str(HERE.parent / "ledger"))
 import trace_index  # noqa: E402
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 TOOL = f"kairo/analysis_record@{__version__}"
 SCHEMA = "kairo/analysis@1"
 
@@ -82,7 +82,12 @@ class RecordError(Exception):
 
 
 def sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """sha256 of a file's content; a text file (no NUL byte) is hashed with CRLF read as LF,
+    so a git checkout with core.autocrlf does not look like a changed input."""
+    data = path.read_bytes()
+    if b"\0" not in data:
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def utc_now() -> str:

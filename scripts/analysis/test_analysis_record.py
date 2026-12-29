@@ -145,6 +145,11 @@ class TestVerify(Base):
         kinds = {p["kind"]: p["severity"] for p in ar.verify_record(self.exp, self.record())}
         self.assertEqual(kinds.get("input_changed"), "crítico")
 
+    def test_a_crlf_checkout_is_not_a_changed_input(self):
+        self.build()
+        self.out.write_bytes(self.out.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        self.assertEqual(ar.verify_record(self.exp, self.record()), [])
+
     def test_a_hand_written_record_is_flagged(self):
         kinds = {p["kind"] for p in ar.verify_record(self.exp, {"schema": ar.SCHEMA})}
         self.assertEqual(kinds, {"record_hand_written"})
