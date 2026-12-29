@@ -282,6 +282,12 @@ def apply(vault: Path, hid: str, to: str, by: str, evidence: str, experiments: l
         raise Refused(f"«{status} → {to}» no está en la tabla de estados de update-confidence")
     if to == "descartada":
         raise Refused("descartada solo la escribe `discard` (decisión del investigador), nunca un apply")
+    if experiments and status != "en_experimento":
+        # Only an evidence edge (out of en_experimento) adjudicates experiments, and
+        # propose treats every experiment named in history as already adjudicated:
+        # naming one on a queue / prereg / run-start edge would hide its result.
+        raise Refused(f"«{status} → {to}» no adjudica evidencia: no pases --experiments "
+                      "(solo los arcos desde en_experimento nombran experimentos)")
     if to == "apoyada":
         gov = latest(entries, "note")
         if not gov or gov.get("verdict") != "no_errors_found":

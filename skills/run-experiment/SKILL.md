@@ -467,18 +467,40 @@ enum (same mapping regardless of which script produced it):
 conflict.) Add a `## Resultado` section (new content, not a frozen edit) with the
 exact command run, the full script output, and the mapped verdict.
 
-**Analysis record.** Write
-`Projects/<slug>/Experimentos/trazas/E-XXXX.analysis.json`
-(`kairo/analysis@1`, format in `skills/pitfall-audit/SKILL.md`). It holds the
-script and version, the primary metric as computed (name, cell, estimator,
-interval, thresholds, value, CI), the metric the verdict used, the exact
-`runs_in_analysis` (run ids as traced) and/or the per-cell `n_completed`, and
-`parameters_used`: every constant the analysis applied, each with its value,
-and with `chosen_on` / `chosen_at` if any was not frozen. Copy the values from
-the script output and the code's constants. Do not retype them from memory.
+**Analysis record — generated, never typed.** Settle the trace first (every
+run's `end`, with `entered_analysis`), then produce
+`Projects/<slug>/Experimentos/trazas/E-XXXX.analysis.json` (`kairo/analysis@1`)
+by running the frozen analysis command **through** the record writer, instead
+of running the analysis script on its own:
+
+```
+python ${CLAUDE_PLUGIN_ROOT}/scripts/analysis/analysis_record.py build \
+    --experiment <E-XXXX.md> --metric-name "<the frozen primary metric's name>" \
+    [--cell <factor>=<value> ...] [--estimator <as frozen>] [--interval-method <as frozen>] \
+    [--param <name>=<number> ...]   # other frozen constants the code applied (validity caps…)
+    [--input <archived output the counts come from> ...] \
+    -- <the analysis script>.py <its frozen arguments>
+```
+
+It runs the script, and takes the result, the CI, the thresholds and every
+numeric constant from that run, and `runs_in_analysis` / per-cell
+`n_completed` (traced runs, never units or programs) from the trace index. You
+never write or edit the JSON. A result, a classification or a count is
+**never** a `--param`: a parameter is a number the frozen plan fixed before the
+data. Choices such as `--direction` are recorded as options, not parameters.
+Use the printed result for `## Resultado`.
+
+**When the record is wrong, rebuild it** — the same command plus
+`--reason "<what was wrong>"`. The old record is appended unchanged to
+`trazas/E-XXXX.analysis.history.jsonl`, the new one names the revision it
+supersedes, and the pitfall audit reports every revision (and a verdict that
+changed between revisions). That is the correction path; never edit the file.
+If the trace was what was wrong, fix it first with `trace_index.py correct`.
+
 `update-confidence` refuses to decide an evidence edge without this record
-(pitfall audit, `crítico`). Write it for invalid runs and rungs too: it records
-what the analysis saw.
+(pitfall audit, `crítico`), and the audit re-runs the recorded command: a record
+that does not reproduce, or whose inputs changed, is `crítico`. Build it for
+invalid runs and rungs too: it records what the analysis saw.
 
 ### 6. Cost / time calibration
 

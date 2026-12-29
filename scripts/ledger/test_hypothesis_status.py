@@ -233,6 +233,16 @@ class TestApplyAndDiscard(Base):
         self.assertIn("experiments: [E-0991]", text)
         self.assertIn("evidence: E-0991 la refuta", text)
 
+    def test_run_start_refuses_experiments(self):
+        self.hyp(status="preregistrada")
+        code, _, err = self.cli("apply", "--vault", str(self.vault), "--hypothesis", "H-0991", "--to",
+                                "en_experimento", "--by", "kairo", "--evidence", "arranca E-0991",
+                                "--experiments", "E-0991")
+        self.assertEqual(code, 3)
+        self.assertIn("no adjudica evidencia", err)
+        text = (self.proj / "Hipotesis" / "H-0991 prueba.md").read_text(encoding="utf-8")
+        self.assertIn("status: preregistrada", text)
+
     def test_apoyada_needs_a_clean_verification(self):
         self.hyp()
         code, _, err = self.cli("apply", "--vault", str(self.vault), "--hypothesis", "H-0991", "--to", "apoyada",

@@ -173,12 +173,51 @@ class Base(unittest.TestCase):
                 if severity is None or f["severity"] == severity}
 
 
+class GeneratedRecord(Base):
+    """A record written by analysis_record.py is re-derived by the audit."""
+
+    def build(self, reason=None):
+        sys.path.insert(0, str(HERE.parent / "analysis"))
+        import analysis_record as ar
+        args = ["build", "--experiment", str(self.exp), "--metric-name", "prop_acc_ge_0.9",
+                "--cell", "frac=0.6", "--cell", "arm=adam", "--estimator", "proporción",
+                "--param", "accuracy_cut=0.9"]
+        if reason:
+            args += ["--reason", reason]
+        with redirect_stdout(io.StringIO()):
+            return ar.main(args + ["--", "two_proportion_test.py", "4", "4", "1", "4", "--alpha", "0.05",
+                                   "--direction", "increase", "--min-effect", "0.25",
+                                   "--floor-effect", "0.05"])
+
+    def test_generated_record_passes_metric_and_selection(self):
+        self.fill_trace()
+        self.assertEqual(self.build(reason="fixture inventado sustituido"), 0)
+        rep = self.run_audit(apply=True)
+        self.assertEqual(self.kinds(rep, "selection"), set())
+        self.assertEqual(self.kinds(rep, "metric"), {"record_revised"})
+        self.assertEqual(self.kinds(rep, "leakage"), set())
+        self.assertFalse(rep["blocking"])
+
+    def test_tampered_generated_record_blocks(self):
+        self.fill_trace()
+        self.build(reason="fixture inventado sustituido")
+        path = self.exp_dir / "trazas" / "E-0901.analysis.json"
+        rec = json.loads(path.read_text(encoding="utf-8"))
+        rec["result"]["p_value"] = 0.001   # an invented edit by hand
+        self.write_json(path, rec)
+        rep = self.run_audit()
+        self.assertIn("result_not_reproduced", self.kinds(rep, "metric", "crítico"))
+        self.assertTrue(rep["blocking"])
+
+
 class Clean(Base):
     def test_clean_case_passes_with_exit_0(self):
         self.fill_trace()
         rep = self.run_audit()
-        for c in ("leakage", "metric", "selection"):
+        for c in ("leakage", "selection"):
             self.assertEqual(rep["checks"][c]["findings"], [], (c, rep["checks"][c]))
+        # a hand-written record (this fixture) is reported, never blocking
+        self.assertEqual(self.kinds(rep, "metric"), {"record_hand_written"})
         self.assertEqual(self.kinds(rep, "benchmark"), {"judgement"})   # the skill's own menor note
         self.assertFalse(rep["blocking"])
         buf = io.StringIO()

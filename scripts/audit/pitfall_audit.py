@@ -54,10 +54,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "ledger"))
 sys.path.insert(0, str(HERE.parent / "traces"))
+sys.path.insert(0, str(HERE.parent / "analysis"))
 from notes import read_note, section  # noqa: E402
 import trace_index  # noqa: E402
+import analysis_record  # noqa: E402
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 TOOL = f"kairo/pitfall_audit@{__version__}"
 SEVERITIES = ("crítico", "importante", "menor")
 CHECKS = ("benchmark", "leakage", "metric", "selection")
@@ -440,7 +442,8 @@ def _primary_and_secondary_text(body: str) -> tuple[str, str]:
     return "\n".join(primary), "\n".join(secondary)
 
 
-def check_metric(chk: Check, eid: str, fm: dict, body: str, analysis, live: bool = False) -> None:
+def check_metric(chk: Check, eid: str, fm: dict, body: str, analysis, live: bool = False,
+                 exp_path: Path | None = None, trace_path: Path | None = None) -> None:
     if not analysis:
         chk.find("crítico", f"trazas/{eid}.analysis.json",
                  "no analysis record: the audit cannot show the result uses the preregistered primary "
@@ -455,6 +458,23 @@ def check_metric(chk: Check, eid: str, fm: dict, body: str, analysis, live: bool
             chk.find("menor", f"trazas/{eid}.analysis.json",
                      "analysis record reconstructed after the fact (dry run): it is only as exact as "
                      f"its source ({analysis.get('source', 'unstated')})", "analysis_reconstructed")
+    if exp_path is not None:
+        for p in analysis_record.verify_record(exp_path, analysis, trace_path):
+            chk.find(p["severity"], f"trazas/{eid}.analysis.json", p["message"], p["kind"],
+                     by=analysis_record.TOOL)
+        if analysis.get("generated_by", "").startswith("kairo/analysis_record@") and not any(
+                f["by"] == analysis_record.TOOL and f["severity"] == "crítico" for f in chk.findings):
+            chk.ok("analysis record re-derived: the recorded command reproduces its result")
+    sup = analysis.get("supersedes")
+    if isinstance(sup, dict):
+        chk.find("menor", f"trazas/{eid}.analysis.json revision {analysis.get('revision')}",
+                 f"supersedes revision {sup.get('revision')} (kept in {sup.get('history')}): {sup.get('reason')}",
+                 "record_revised")
+        before, now = sup.get("verdict_before"), (analysis.get("result") or {}).get("verdict")
+        if before and now and before != now:
+            chk.find("importante", f"trazas/{eid}.analysis.json revision {analysis.get('revision')}",
+                     f"the verdict changed between revisions ({before} -> {now}): check why",
+                     "record_verdict_changed")
     primary_text, secondary_text = _primary_and_secondary_text(body)
     plan_text = section(body, "Plan de análisis")
     if not primary_text:
@@ -757,7 +777,8 @@ def audit(exp_path: Path, hyp_path: Path, *, trace_path: Path | None = None,
     runs = check_selection(checks["selection"], eid, body, trace_path, analysis, plan)
     check_benchmark(checks["benchmark"], eid, hid, claim_setup, design_setup, plan)
     check_leakage(checks["leakage"], eid, efm, exp_path, frozen_text, body, runs, analysis, splits)
-    check_metric(checks["metric"], eid, efm, body, analysis, live=apply)
+    check_metric(checks["metric"], eid, efm, body, analysis, live=apply, exp_path=exp_path,
+                 trace_path=trace_path)
 
     for j in judgement:
         c = j.get("check")
