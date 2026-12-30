@@ -232,6 +232,23 @@ class TestMeasurementPlan(Base):
         self.assertEqual(out.relative_to(self.vault).as_posix(), "Projects/demo/Criticas/CR-0001.md")
         self.assertIn("target: M-9002", out.read_text(encoding="utf-8"))
 
+    def test_pilot_plan_by_id_and_by_path_carries_its_pilot_question(self):
+        proj = self.vault / "Projects" / "demo"
+        (proj / "Pilotos").mkdir()
+        (proj / "Pilotos" / "QP-9003.md").write_text(QUESTION.replace("Q-9001", "QP-9003"), encoding="utf-8")
+        (proj / "Pilotos" / "MP-9004.md").write_text(
+            PLAN.replace("question: Q-9001", "question: QP-9003").replace("M-9002", "MP-9004"), encoding="utf-8")
+        for target in ("MP-9004", "Projects/demo/Pilotos/MP-9004.md"):
+            text = cn.build_packet(self.vault, target, None, None)
+            self.assertIn("muestreo aleatorio simple", text)
+            self.assertIn("gira al revés", text)
+            self.assertIn("(QP-9003)", text)
+            self.assertNotIn("QRESULTTEXT", text)
+
+    def test_plan_by_path_carries_its_question(self):
+        text = cn.build_packet(self.vault, "Projects/demo/Mediciones/M-9002.md", None, None)
+        self.assertIn("gira al revés", text)
+
 
 class TestWrite(Base):
     def packet(self):

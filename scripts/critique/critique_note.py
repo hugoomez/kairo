@@ -57,12 +57,13 @@ from verifier_packet import body_sections, fm_scalar, split_frontmatter  # noqa:
 sys.path.insert(0, str(HERE.parent / "security"))
 import isolation  # noqa: E402
 
-__version__ = "1.2.0"  # 1.2.0: measurement plans (M-XXXX) with their question
+__version__ = "1.3.0"  # 1.3.0: pilot (MP-) and exploratory (ME-) plans too, by id or path
 CRITIC = "kairo/devils-advocate@1.0.0"
 SEVERITIES = ("crítico", "importante", "menor")
 # Older critics answered alta / media / baja: accepted and written on the current scale.
 LEGACY = {"alta": "crítico", "media": "importante", "baja": "menor", "critico": "crítico"}
-_ID = re.compile(r"^(H|E|C|M|ADR|F|EVO)-\d{3,4}$")
+_ID = re.compile(r"^(H|E|C|M|MP|ME|ADR|F|EVO)-\d{3,4}$")
+_PLAN = re.compile(r"^M[PE]?-\d{4}$")
 # What the critic sees of the question a measurement plan answers.
 QUESTION_PARTS = ("Pregunta", "Población y marco")
 # Sections that carry reasoning, critiques, verdicts or lessons: the critic
@@ -135,7 +136,7 @@ def build_packet(vault: Path, target: str, section: str | None, text_file: Path 
             raise Refused(f"verifier_packet refused: {res.stderr.strip() or res.stdout.strip()}")
         return res.stdout.replace("# Paquete de verificación", "# Paquete de crítica", 1)
     text = generic_packet(note, target, section)
-    if target.startswith("M-") and section is None:
+    if _PLAN.match(note.name.split(" ")[0].removesuffix(".md")) and section is None:
         text += question_part(vault, note)
     return text
 
@@ -144,7 +145,7 @@ def question_part(vault: Path, plan: Path) -> str:
     """The question a plan names, by allow-list; "" when it cannot be resolved or is flagged."""
     fm, _ = split_frontmatter(plan.read_text(encoding="utf-8"))
     qid = (fm_scalar(fm, "question") or "").strip()
-    if not re.match(r"^Q-\d{4}$", qid):
+    if not re.match(r"^Q[PE]?-\d{4}$", qid):
         return ""
     proj = (vault / "Projects" / project_slug(vault, plan))
     hits = [p for p in proj.glob(f"*/{qid}*.md") if p.name == f"{qid}.md" or p.name.startswith(f"{qid} ")]
