@@ -69,9 +69,17 @@ and superseded and the `show` lines. Commit the note and the ledger:
    Prefer steps that extend a finding the line already has (a wider sample, a
    second population, a fix and whether upstream accepts it) over new
    unrelated ones, unless a hueco is clearly more valuable.
-3. **Devil's advocate on each.** Write each candidate to a file and run the
-   `critique` skill on it as a decision (`critique_note.py packet --target
-   decision --text-file <file>`). Keep the strongest objection per candidate.
+3. **Devil's advocate on each.** Write each candidate to a file **followed by
+   the whole line packet from step 1** (the critic needs the findings, the
+   huecos and the open hypotheses to judge it; without them most of its answer
+   is `cannot_assess`). Run the `critique` skill on it as a decision
+   (`critique_note.py packet --target decision --text-file <file>`), all the
+   candidates in the same turn, and file each note with `critique_note.py write
+   --project <slug>` and the critic's model from `config/models.toml`
+   (`tasks.devils_advocate`). Keep the strongest objection per candidate. When
+   the critiques point to a cheaper step that answers the question the
+   candidates depend on, add it as a candidate of its own and say where it came
+   from.
 4. **Write the section:** put the candidates, each with its strongest
    objection and your recommendation (one, with why), in a markdown file and run
    `line.py set-next --vault <vault> --line L-XXXX --file <file> --model <your model id>`.
