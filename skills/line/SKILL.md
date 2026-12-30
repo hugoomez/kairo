@@ -1,0 +1,89 @@
+---
+name: line
+description: Use when the researcher works on a research direction rather than a single hypothesis or paper in a Kairo vault — "abre una línea de investigación sobre X", "¿qué hemos aprendido en esta línea?", "¿qué sigue en L-0001?", "recoge los hallazgos", "enlaza PROJ-004 a la línea". A line (Lineas/L-XXXX.md) sits above projects, has no deadline or venue, and keeps a findings ledger written only by scripts/lines/line.py from settled hypotheses, measurements and claims (inconclusive and negative results included). «¿Qué sigue?» proposes the next steps judged against the frontier and has the devil's advocate attack each. Never moves any status; writing a paper from a line's findings is a separate, optional step.
+---
+
+# line — a research direction and what it has found
+
+> **Profile.** Before anything else run `python "${CLAUDE_PLUGIN_ROOT}/scripts/models/kairo_profile.py" check line`; exit 3 means the `literatura` profile is active (`KAIRO_PROFILE`): give the researcher its one-line message and stop.
+
+A line is a direction («la migración PQC en software desplegado»), not a paper.
+It is fed by one or more projects and lasts longer than any of them. Two rules:
+
+- **Findings are generated, never typed.** Only `line.py harvest` writes the
+  ledger, from objects that are already settled: a hypothesis in a terminal
+  status (with the figures of its analysis record), a measurement in its
+  publishable state (with its `estimate-json`), a claim probado / refutado /
+  fallido. An inconclusive or negative result is a finding. Solidity (1–4) is
+  computed by the script's rules; never edit the ledger or the generated block.
+- **«¿Qué sigue?» is judged against the frontier, not a venue.** What would we
+  learn that is not known, what would each possible result decide, and what
+  it costs. It is a model's judgement, labelled as such, never evidence.
+
+## Open a line
+
+```
+python "${CLAUDE_PLUGIN_ROOT}/scripts/lines/line.py" new --vault <vault> --title "<the direction>" \
+    [--project PROJ-XXX ...] [--direction "<what we want to understand>"] [--why "<what knowing it would change>"]
+python "${CLAUDE_PLUGIN_ROOT}/scripts/lines/line.py" link --vault <vault> --line L-XXXX --project PROJ-XXX
+```
+
+Title, direction and why come from the researcher's words. If they gave no
+direction or why, leave the placeholders and say so; never invent them.
+Commit `Lineas/L-XXXX.md`: `Open line L-XXXX: <title>`.
+
+## Harvest findings
+
+Run after any status change in a linked project (an `update-confidence`
+transition, a measurement reaching its publishable state, a claim settled), or
+when the researcher asks what the line has found:
+
+```
+python "${CLAUDE_PLUGIN_ROOT}/scripts/lines/line.py" harvest --vault <vault> --line L-XXXX
+python "${CLAUDE_PLUGIN_ROOT}/scripts/lines/line.py" show --vault <vault> --line L-XXXX
+```
+
+It is idempotent. A source whose state or record changed adds a new entry that
+supersedes the old one; the old entry stays in the file. Report the ids added
+and superseded and the `show` lines. Commit the note and the ledger:
+`Harvest L-XXXX: <n> hallazgos nuevos`.
+
+## «¿Qué sigue?»
+
+1. **Packet (mechanical):**
+   `line.py packet --vault <vault> --line L-XXXX --out <tmp>/linea-packet.md`.
+   It holds the direction, the current findings with their solidity, the
+   frontier huecos and best known result per aspect of each linked project (or
+   a note that a project has no frontier map), and the open hypotheses. Read
+   it; it holds no paper text.
+2. **Draft 2–4 candidates** from the packet only. For each:
+   - **Qué es**, one sentence.
+   - **Qué aprenderíamos que no se sepa ya**, against the huecos and the best
+     known results in the packet. If the packet gives nothing to compare with
+     (no frontier map), say so: the judgement is then weaker.
+   - **Qué decidiría cada resultado**: what we would do if it comes out one way
+     and the other. A step whose every outcome leads to the same next move is
+     not worth its cost; say it and drop it.
+   - **Coste aproximado** (time and compute), and **qué lo motiva**: the
+     finding ids (F-XXXX) or huecos it starts from.
+   Prefer steps that extend a finding the line already has (a wider sample, a
+   second population, a fix and whether upstream accepts it) over new
+   unrelated ones, unless a hueco is clearly more valuable.
+3. **Devil's advocate on each.** Write each candidate to a file and run the
+   `critique` skill on it as a decision (`critique_note.py packet --target
+   decision --text-file <file>`). Keep the strongest objection per candidate.
+4. **Write the section:** put the candidates, each with its strongest
+   objection and your recommendation (one, with why), in a markdown file and run
+   `line.py set-next --vault <vault> --line L-XXXX --file <file> --model <your model id>`.
+   The script labels it as a model's judgement. Commit:
+   `Next steps L-XXXX`.
+5. Tell the researcher the recommended step in two or three sentences, and
+   that starting it is their call: a hypothesis goes through
+   `hypothesis-cycle`, a measurement through `plan-study`.
+
+## Not here
+
+- Status changes of any object (`update-confidence`, `study_status.py`,
+  `claim_status.py` do that).
+- Writing a paper. When the researcher wants one, they pick the line's
+  findings and a venue, and the paper path (`assemble-manuscript`) takes over.

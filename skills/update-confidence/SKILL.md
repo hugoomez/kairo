@@ -426,6 +426,12 @@ diverged (different data regime, population, scale, implementation detail…):
 
    No frontier → skip silently. A failing build is reported, never a reason to
    undo the transition.
+5b. **Harvest the research lines that hold this project** — for every
+   `Lineas/L-*.md` whose `proyectos:` lists this project (none → skip):
+   `python ${CLAUDE_PLUGIN_ROOT}/scripts/lines/line.py harvest --vault <vault> --line L-XXXX`.
+   A terminal verdict (inconclusa and refutada included) becomes a finding with
+   the figures of the analysis record; commit the line note and its
+   `.hallazgos.jsonl` with the transition.
 6. **Mention what is still pending** —
    `python ${CLAUDE_PLUGIN_ROOT}/scripts/ledger/next_steps.py --vault <vault> --project <slug>`
    and give the researcher its `importante` / `crítico` lines in one or two

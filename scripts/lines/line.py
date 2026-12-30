@@ -1,0 +1,527 @@
+#!/usr/bin/env python3
+"""Research lines (líneas de investigación) and their findings ledger.
+
+A line is a research direction above projects: `Lineas/L-XXXX.md` (vault-wide ids)
+fed by one or more projects. Its findings ledger, `Lineas/L-XXXX.hallazgos.jsonl`,
+is written only by `harvest`, from objects that are already settled:
+
+* a hypothesis in a terminal status (apoyada / refutada / inconclusa /
+  evidencia_mixta), one finding per adjudicating experiment, its figures copied
+  from the experiment's analysis record (`trazas/E-XXXX.analysis.json`);
+* a study question in its design's publishable state, its figures copied from the
+  `estimate-json` block of its `## Resultado`;
+* a claim (`Claims/C-XXXX.md`) that is probado, refutado or fallido.
+
+Inconclusive and negative results are findings too. The model never types a
+finding or a figure: `harvest` is idempotent (an unchanged source adds nothing)
+and a source that changed adds a new entry that `supersedes` the old one.
+Solidity (1–4) is computed by the rules in `solidity()`.
+
+    line.py new      --vault <v> --title <text> [--project PROJ-XXX ...] [--direction <text>] [--why <text>]
+    line.py link     --vault <v> --line L-XXXX --project PROJ-XXX
+    line.py harvest  --vault <v> --line L-XXXX [--json]
+    line.py show     --vault <v> --line L-XXXX [--json]     current findings, newest first
+    line.py packet   --vault <v> --line L-XXXX --out <file> the «¿qué sigue?» packet (kairo:line)
+    line.py set-next --vault <v> --line L-XXXX --file <md>  writes ## Qué sigue (model-written, labelled)
+    line.py list     --vault <v>
+
+Never moves the status of any object. Exit codes: 0 ok · 3 refused · 1 error.
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "ledger"))
+sys.path.insert(0, str(HERE.parent / "security"))
+import project_scan as ps  # noqa: E402
+from notes import read_note, section  # noqa: E402
+
+__version__ = "1.0.0"
+TOOL = f"kairo/line@{__version__}"
+SCHEMA = "kairo/hallazgo@1"
+TERMINAL_H = ("apoyada", "refutada", "inconclusa", "evidencia_mixta")
+CLAIM_DONE = ("probado", "refutado", "fallido")
+STATES = ("activa", "en_pausa", "cerrada")
+BEGIN, END = "<!-- kairo:hallazgos -->", "<!-- /kairo:hallazgos -->"
+NEXT_BEGIN, NEXT_END = "<!-- kairo:que-sigue -->", "<!-- /kairo:que-sigue -->"
+_LINE = re.compile(r"^L-\d{4}$")
+_PROJ = re.compile(r"^PROJ-\d{3,4}$")
+
+
+class Refused(Exception):
+    pass
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def lines_dir(vault: Path) -> Path:
+    return vault / "Lineas"
+
+
+def line_path(vault: Path, lid: str) -> Path:
+    if not _LINE.match(lid):
+        raise Refused(f"{lid!r} is not a line id (L-XXXX)")
+    p = lines_dir(vault) / f"{lid}.md"
+    if not p.exists():
+        raise Refused(f"no line {lid} in {lines_dir(vault)}")
+    return p
+
+
+def ledger_path(vault: Path, lid: str) -> Path:
+    return lines_dir(vault) / f"{lid}.hallazgos.jsonl"
+
+
+def next_id(vault: Path) -> str:
+    nums = [int(m.group(1)) for p in lines_dir(vault).glob("L-*.md") if (m := re.match(r"L-(\d{4})\.md$", p.name))]
+    return f"L-{(max(nums) + 1) if nums else 1:04d}"
+
+
+def projects_of(fm: dict) -> list[str]:
+    """The line's `proyectos:` list (PROJ-XXX ids; notes.as_list only knows four-digit ids)."""
+    v = fm.get("proyectos")
+    raw = v if isinstance(v, list) else ([v] if isinstance(v, str) else [])
+    return [x for item in raw for x in re.findall(r"PROJ-\d{3,4}", str(item))]
+
+
+def _yaml(s: str) -> str:
+    return json.dumps(s, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# The line note
+# ---------------------------------------------------------------------------
+
+def read_line(vault: Path, lid: str) -> tuple[dict, str, Path]:
+    p = line_path(vault, lid)
+    parsed = read_note(p)
+    if parsed is None:
+        raise Refused(f"{p.name}: no frontmatter")
+    return parsed[0], parsed[1], p
+
+
+def new(vault: Path, title: str, projects: list[str], direction: str | None, why: str | None,
+        today: str | None = None) -> Path:
+    if not title.strip():
+        raise Refused("a line needs a title")
+    for pr in projects:
+        if not _PROJ.match(pr):
+            raise Refused(f"{pr!r} is not a project id (PROJ-XXX)")
+        _project_dir(vault, pr)
+    lid = next_id(vault)
+    day = today or datetime.now(timezone.utc).date().isoformat()
+    text = "\n".join([
+        "---", f"id: {lid}", f"titulo: {_yaml(title.strip())}", "estado: activa",
+        f"proyectos: [{', '.join(projects)}]", f"created: {day}", "---", "",
+        f"# {title.strip()}", "",
+        "## Dirección", "", (direction or "<qué se quiere entender, sin plazo ni conferencia>").strip(), "",
+        "## Por qué importa", "", (why or "<qué cambiaría saberlo>").strip(), "",
+        "## Hallazgos", "", "*Generado por `line.py harvest`; no se edita a mano.*", "", BEGIN, "(ninguno todavía)",
+        END, "",
+        "## Qué sigue", "", NEXT_BEGIN, "(sin evaluar: kairo:line)", NEXT_END, "",
+    ])
+    p = lines_dir(vault) / f"{lid}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8", newline="\n")
+    return p
+
+
+def _set_projects(p: Path, projects: list[str]) -> None:
+    raw = p.read_text(encoding="utf-8-sig")
+    nl = "\r\n" if "\r\n" in raw else "\n"
+    new_line = f"proyectos: [{', '.join(projects)}]"
+    out, n = re.subn(r"(?m)^proyectos:.*$", new_line, raw.replace("\r\n", "\n"), count=1)
+    if not n:
+        raise Refused(f"{p.name}: no `proyectos:` field")
+    p.write_text(out.replace("\n", nl), encoding="utf-8", newline="")
+
+
+def link(vault: Path, lid: str, project: str) -> list[str]:
+    if not _PROJ.match(project):
+        raise Refused(f"{project!r} is not a project id (PROJ-XXX)")
+    _project_dir(vault, project)
+    fm, _, p = read_line(vault, lid)
+    projects = projects_of(fm)
+    if project not in projects:
+        projects.append(project)
+        _set_projects(p, projects)
+    return projects
+
+
+def _project_dir(vault: Path, project: str) -> Path:
+    try:
+        return ps.resolve_project(vault, project)[0]
+    except ps.InputError as exc:
+        raise Refused(str(exc)) from exc
+
+
+def _replace_block(p: Path, begin: str, end: str, content: str) -> None:
+    raw = p.read_text(encoding="utf-8-sig")
+    nl = "\r\n" if "\r\n" in raw else "\n"
+    text = raw.replace("\r\n", "\n")
+    i, j = text.find(begin), text.find(end)
+    if i < 0 or j < i:
+        raise Refused(f"{p.name}: the generated block markers {begin} … {end} are missing")
+    text = text[:i + len(begin)] + "\n" + content.strip("\n") + "\n" + text[j:]
+    p.write_text(text.replace("\n", nl), encoding="utf-8", newline="")
+
+
+# ---------------------------------------------------------------------------
+# Findings
+# ---------------------------------------------------------------------------
+
+def _sha(path: Path) -> str | None:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _flag(fm: dict) -> bool:
+    return str(fm.get("needs_human_review", "")).strip().lower() == "true"
+
+
+def solidity(kind: str, state: str, *, record: dict | None = None, review: bool = False,
+             signed: bool = False) -> tuple[int, list[str]]:
+    """(1–4, reasons). The rules of the design doc, in one place."""
+    if review:
+        return 1, ["la fuente tiene needs_human_review: true (pendiente de revisión humana)"]
+    if kind == "experimento":
+        if state == "apoyada":
+            return 4, ["hipótesis apoyada: dos experimentos independientes y verificación limpia"]
+        generated = bool(record) and str(record.get("generated_by", "")).startswith("kairo/analysis_record@")
+        if generated:
+            return 3, [f"un experimento confirmatorio válido ({state}); registro de análisis generado"]
+        return 2, [f"un experimento ({state}); registro de análisis escrito a mano o ausente"]
+    if kind == "medicion":
+        return 3, [f"medición en su estado publicable ({state})"]
+    if kind == "demostracion":
+        return (4, ["lema o teorema probado con firma del investigador"]) if signed and state == "probado" \
+            else (2, [f"lema o teorema {state} sin firma registrada"])
+    return 2, [f"resultado {state} (peldaño, resultado intermedio o linaje)"]
+
+
+def _experiment_paths(pdir: Path) -> dict[str, Path]:
+    out = {}
+    for p in sorted((pdir / "Experimentos").glob("E-*.md")):
+        out[p.stem.split(" ")[0]] = p
+    return out
+
+
+def _from_hypotheses(vault: Path, pdir: Path, pid: str) -> list[dict]:
+    hyps, _ = ps.hypotheses(pdir)
+    exps = _experiment_paths(pdir)
+    out = []
+    for h in hyps:
+        if h["status"] not in TERMINAL_H:
+            continue
+        hfm = read_note(h["path"])[0]
+        for eid in h["history_experiments"] or h["linked_experiment"]:
+            ep = exps.get(eid)
+            rec_path = (ep.parent / "trazas" / f"{eid}.analysis.json") if ep else None
+            record = None
+            if rec_path and rec_path.exists():
+                try:
+                    record = json.loads(rec_path.read_text(encoding="utf-8-sig"))
+                except json.JSONDecodeError:
+                    record = None
+            res = (record or {}).get("result") or {}
+            pm = (record or {}).get("primary_metric") or {}
+            cifras = {k: res[k] for k in ("p_hat", "effect", "risk_difference", "ci", "p_value", "se", "bf10",
+                                           "x", "n", "x1", "n1", "x2", "n2", "verdict") if k in res}
+            if pm.get("value") is not None:
+                cifras["valor"] = pm["value"]
+            if pm.get("ci") is not None:
+                cifras["ic"] = pm["ci"]
+            sol, why = solidity("experimento", h["status"], record=record, review=_flag(hfm))
+            metric = pm.get("name") or "métrica primaria"
+            fig = ""
+            if "valor" in cifras:
+                fig = f"{metric} = {cifras['valor']}"
+                if isinstance(cifras.get("ic"), list) and len(cifras["ic"]) == 2:
+                    fig += f" (IC {cifras['ic'][0]:.3g}–{cifras['ic'][1]:.3g})"
+                if "p_value" in cifras:
+                    fig += f", p = {cifras['p_value']:.3g}"
+            out.append({
+                "tipo": "experimento", "proyecto": pid,
+                "fuente": {"id": h["id"], "experimento": eid, "ruta": _rel(vault, h["path"]),
+                           "registro": _rel(vault, rec_path) if record else None},
+                "estado_fuente": h["status"], "cifras": cifras,
+                "resumen": f"{h['id']} {h['status']} por {eid}" + (f": {fig}" if fig else "")
+                           + (f". Afirmación: {h['claim']}" if h["claim"] else ""),
+                "solidez": sol, "motivos": why,
+                "clave": f"{h['id']}|{eid}|{h['status']}|{_sha(rec_path) if record else '-'}",
+            })
+    return out
+
+
+def _from_questions(vault: Path, pdir: Path, pid: str) -> list[dict]:
+    try:
+        import designs as dz
+        import study_gates as sg
+    except ImportError:
+        return []
+    out = []
+    for d in dz.load().values():
+        folder, pub = d.get("folder"), d.get("publishable")
+        if not folder or not pub or d.get("citable", True) is False:
+            continue
+        for p in sorted((pdir / folder).glob(f"{d['prefix']}-*.md")):
+            parsed = read_note(p)
+            if parsed is None:
+                continue
+            fm, body = parsed
+            state = str(fm.get("status", ""))
+            if state != pub:
+                continue
+            est, _ = sg._stored_estimate(p)
+            qid = str(fm.get("id") or p.stem.split(" ")[0])
+            sol, why = solidity("medicion", state, review=_flag(fm))
+            pregunta = ps.first_text(section(body, "Pregunta"))
+            out.append({
+                "tipo": "medicion", "proyecto": pid,
+                "fuente": {"id": qid, "ruta": _rel(vault, p)},
+                "estado_fuente": state, "cifras": est or {},
+                "resumen": f"{qid} {state}" + (f": {pregunta}" if pregunta else ""),
+                "solidez": sol, "motivos": why,
+                "clave": f"{qid}|{state}|{hashlib.sha256(json.dumps(est or {}, sort_keys=True).encode()).hexdigest()}",
+            })
+    return out
+
+
+def _from_claims(vault: Path, pdir: Path, pid: str) -> list[dict]:
+    out = []
+    for p in sorted((pdir / "Claims").glob("C-*.md")):
+        parsed = read_note(p)
+        if parsed is None:
+            continue
+        fm, body = parsed
+        state = str(fm.get("status", ""))
+        if state not in CLAIM_DONE:
+            continue
+        kind = str(fm.get("kind", ""))
+        cid = str(fm.get("id") or p.stem.split(" ")[0])
+        tipo = "demostracion" if kind in ("lema", "teorema") else "resultado"
+        signed = "signoffs:" in p.read_text(encoding="utf-8-sig") and "sha256:" in p.read_text(encoding="utf-8-sig")
+        sol, why = solidity(tipo, state, review=_flag(fm), signed=signed)
+        enunciado = ps.first_text(section(body, "Enunciado") or section(body, "Resultado"))
+        out.append({
+            "tipo": tipo, "proyecto": pid, "fuente": {"id": cid, "ruta": _rel(vault, p), "kind": kind},
+            "estado_fuente": state, "cifras": {},
+            "resumen": f"{cid} ({kind}) {state}" + (f": {enunciado}" if enunciado else ""),
+            "solidez": sol, "motivos": why, "clave": f"{cid}|{state}|{_sha(p)}",
+        })
+    return out
+
+
+def _rel(vault: Path, p: Path | None) -> str | None:
+    if p is None:
+        return None
+    try:
+        return p.resolve().relative_to(vault.resolve()).as_posix()
+    except ValueError:
+        return p.as_posix()
+
+
+def read_ledger(vault: Path, lid: str) -> list[dict]:
+    p = ledger_path(vault, lid)
+    if not p.exists():
+        return []
+    return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+def current(entries: list[dict]) -> list[dict]:
+    gone = {e["supersedes"] for e in entries if e.get("supersedes")}
+    return [e for e in entries if e["id"] not in gone]
+
+
+def harvest(vault: Path, lid: str) -> dict:
+    fm, _, lpath = read_line(vault, lid)
+    entries = read_ledger(vault, lid)
+    by_source = {}
+    for e in current(entries):
+        by_source[_source_key(e)] = e
+    keys = {e["clave"] for e in entries}
+    added, superseded = [], []
+    n = max((int(e["id"][2:]) for e in entries), default=0)
+    found = []
+    for pid in projects_of(fm):
+        pdir = _project_dir(vault, pid)
+        found += _from_hypotheses(vault, pdir, pid) + _from_questions(vault, pdir, pid) + _from_claims(vault, pdir, pid)
+    lp = ledger_path(vault, lid)
+    with lp.open("a", encoding="utf-8", newline="\n") as fh:
+        for f in found:
+            if f["clave"] in keys:
+                continue
+            n += 1
+            prev = by_source.get(_source_key(f))
+            entry = {"schema": SCHEMA, "id": f"F-{n:04d}", "linea": lid, "registrado": utc_now(),
+                     "por": TOOL, **f}
+            if prev:
+                entry["supersedes"] = prev["id"]
+                superseded.append(prev["id"])
+            fh.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+            added.append(entry["id"])
+            keys.add(f["clave"])
+    render(vault, lid, lpath)
+    return {"tool": TOOL, "line": lid, "added": added, "superseded": superseded,
+            "current": len(current(read_ledger(vault, lid)))}
+
+
+def _source_key(e: dict) -> str:
+    src = e.get("fuente") or {}
+    return f"{e.get('tipo')}|{src.get('id')}|{src.get('experimento', '')}"
+
+
+def render(vault: Path, lid: str, lpath: Path | None = None) -> None:
+    lpath = lpath or line_path(vault, lid)
+    cur = sorted(current(read_ledger(vault, lid)), key=lambda e: (-e["solidez"], e["id"]))
+    if not cur:
+        body = "(ninguno todavía)"
+    else:
+        rows = ["| id | tipo | solidez | hallazgo | fuente |", "|----|------|---------|----------|--------|"]
+        for e in cur:
+            src = e["fuente"]
+            ref = src["id"] + (f" / {src['experimento']}" if src.get("experimento") else "")
+            rows.append(f"| {e['id']} | {e['tipo']} | {e['solidez']} | {e['resumen'].replace('|', '/')} | "
+                        f"{e['proyecto']} {ref} |")
+        body = "\n".join(rows)
+    _replace_block(lpath, BEGIN, END, body)
+
+
+# ---------------------------------------------------------------------------
+# «¿Qué sigue?»
+# ---------------------------------------------------------------------------
+
+def packet(vault: Path, lid: str) -> str:
+    fm, body, _ = read_line(vault, lid)
+    out = [f"# Paquete «¿qué sigue?» — {lid}: {fm.get('titulo', '')}", "",
+           "## Dirección", section(body, "Dirección").strip(), "",
+           "## Por qué importa", section(body, "Por qué importa").strip(), "",
+           "## Hallazgos actuales (generados; solidez 1–4)"]
+    cur = current(read_ledger(vault, lid))
+    out += [f"- {e['id']} [{e['tipo']}, solidez {e['solidez']}] {e['resumen']}" for e in cur] or ["- (ninguno)"]
+    for pid in projects_of(fm):
+        pdir = _project_dir(vault, pid)
+        out += ["", f"## Proyecto {pid}"]
+        mapa, _ = ps.load_mapa(pdir)
+        if mapa:
+            out.append("### Huecos del mapa de frontera")
+            for h in ps.mapa_huecos(mapa)[:15]:
+                why = ps.first_text(str(h.get("por_que") or ""), 240)
+                out.append(f"- {h.get('id', '?')} (prioridad {h.get('prioridad', '?')}): {h.get('titulo', '')}"
+                           + (f" — {why}" if why else ""))
+            best = [f for f in mapa.get("frontera") or [] if isinstance(f, dict)]
+            if best:
+                out.append("### Mejor resultado conocido por aspecto")
+                for f in best[:15]:
+                    top = next((r for r in f.get("filas") or [] if r.get("mejor")), None)
+                    out.append(f"- {f.get('aspecto')}: " + (f"{top.get('valor')} ({top.get('fuente')})" if top
+                                                            else "sin mejor resultado declarado"))
+        else:
+            out.append("(sin mapa de frontera: los huecos están solo en Estado-del-arte.md §6)")
+        hyps, _ = ps.hypotheses(pdir)
+        open_h = [h for h in hyps if h["status"] in ps.OPEN_STATUSES]
+        if open_h:
+            out.append("### Hipótesis abiertas")
+            out += [f"- {h['id']} ({h['status']}): {h['claim']}" for h in open_h]
+    out += ["", "## Qué hay que devolver",
+            "2–4 candidatos. Para cada uno: qué es (una frase), qué aprenderíamos que no se sepa ya "
+            "(contra los huecos y el mejor resultado conocido de arriba), qué decidiría cada resultado "
+            "posible, coste aproximado, y qué hallazgos o huecos lo motivan (por id)."]
+    return "\n".join(out) + "\n"
+
+
+def set_next(vault: Path, lid: str, text: str, model: str | None = None) -> None:
+    head = f"*Juicio de un modelo ({model or 'modelo no declarado'}, {utc_now()}); no es un hallazgo ni evidencia.*"
+    _replace_block(line_path(vault, lid), NEXT_BEGIN, NEXT_END, head + "\n\n" + text.strip())
+
+
+def list_lines(vault: Path) -> list[dict]:
+    out = []
+    for p in sorted(lines_dir(vault).glob("L-*.md")):
+        parsed = read_note(p)
+        if parsed:
+            fm = parsed[0]
+            lid = str(fm.get("id") or p.stem)
+            out.append({"id": lid, "titulo": fm.get("titulo"), "estado": fm.get("estado"),
+                        "proyectos": projects_of(fm),
+                        "hallazgos": len(current(read_ledger(vault, lid)))})
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(description="Research lines and their generated findings ledger.")
+    ap.add_argument("--version", action="version", version=TOOL)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("new", "link", "harvest", "show", "packet", "set-next", "list"):
+        s = sub.add_parser(name)
+        s.add_argument("--vault", type=Path, required=True)
+        if name != "list" and name != "new":
+            s.add_argument("--line", required=True)
+        if name in ("show", "harvest", "list"):
+            s.add_argument("--json", action="store_true")
+        if name == "new":
+            s.add_argument("--title", required=True)
+            s.add_argument("--project", action="append", default=[])
+            s.add_argument("--direction")
+            s.add_argument("--why")
+        if name == "link":
+            s.add_argument("--project", required=True)
+        if name == "packet":
+            s.add_argument("--out", type=Path, required=True)
+        if name == "set-next":
+            s.add_argument("--file", type=Path, required=True)
+            s.add_argument("--model")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "new":
+            p = new(a.vault, a.title, a.project, a.direction, a.why)
+            print(json.dumps({"tool": TOOL, "line": p.stem, "file": p.as_posix()}, ensure_ascii=False))
+        elif a.cmd == "link":
+            print(json.dumps({"tool": TOOL, "line": a.line, "proyectos": link(a.vault, a.line, a.project)}))
+        elif a.cmd == "harvest":
+            rep = harvest(a.vault, a.line)
+            print(json.dumps(rep, ensure_ascii=False, indent=2 if a.json else None))
+        elif a.cmd == "show":
+            line_path(a.vault, a.line)
+            cur = sorted(current(read_ledger(a.vault, a.line)), key=lambda e: e["id"], reverse=True)
+            print(json.dumps(cur, ensure_ascii=False, indent=2) if a.json else
+                  "\n".join(f"{e['id']} [{e['tipo']}, solidez {e['solidez']}] {e['resumen']}" for e in cur)
+                  or "(sin hallazgos)")
+        elif a.cmd == "packet":
+            a.out.write_text(packet(a.vault, a.line), encoding="utf-8")
+            print(json.dumps({"tool": TOOL, "packet": a.out.as_posix()}))
+        elif a.cmd == "set-next":
+            set_next(a.vault, a.line, a.file.read_text(encoding="utf-8"), a.model)
+            print(json.dumps({"tool": TOOL, "line": a.line, "written": "## Qué sigue"}))
+        else:
+            ls = list_lines(a.vault)
+            print(json.dumps(ls, ensure_ascii=False, indent=2) if a.json else
+                  "\n".join(f"{x['id']} [{x['estado']}] {x['titulo']} — {', '.join(x['proyectos'])}; "
+                            f"{x['hallazgos']} hallazgos" for x in ls) or "(sin líneas)")
+        return 0
+    except Refused as exc:
+        print(json.dumps({"tool": TOOL, "refused": str(exc)}, ensure_ascii=False))
+        return 3
+    except (OSError, json.JSONDecodeError) as exc:
+        print(json.dumps({"tool": TOOL, "error": str(exc)}, ensure_ascii=False))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

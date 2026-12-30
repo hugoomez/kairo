@@ -1,0 +1,168 @@
+"""Tests for line.py. Run: python -m unittest scripts/lines/test_line.py
+
+Every id, number and sentence here is invented (PROJ-901, H-0941, E-0941, Q-0941, C-0941)."""
+
+from __future__ import annotations
+
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import line as ln  # noqa: E402
+
+HUB = "---\nid: PROJ-901\nname: Proyecto inventado\n---\n\n## Propósito\n\nInventado.\n"
+HYP = """---
+id: H-0941
+project: PROJ-901
+status: {status}
+needs_human_review: {review}
+linked_experiment: [E-0941]
+history:
+  - date: 2031-06-01
+    status: {status}
+    by: test
+    experiments: [E-0941]
+    evidence: inventado
+---
+
+## Claim
+
+Una afirmación inventada sobre widgets.
+"""
+EXP = "---\nid: E-0941\nhypothesis: H-0941\nrole: confirmatory\nexperiment_validity: valid\n---\n\n## Resultado\n\nInventado.\n"
+RECORD = {"schema": "kairo/analysis@1", "experiment": "E-0941", "generated_by": "kairo/analysis_record@1.0.1",
+          "primary_metric": {"name": "proporción inventada", "value": 0.3, "ci": [0.1, 0.5]},
+          "result": {"p_hat": 0.3, "ci": [0.1, 0.5], "p_value": 0.02, "x": 6, "n": 20, "verdict": "inconcluso"}}
+CLAIM = "---\nid: C-0941\nkind: lema\nstatus: probado\n---\n\n## Enunciado\n\nUn lema inventado.\n"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.vault = Path(tempfile.mkdtemp())
+        self.proj = self.vault / "Projects" / "inventado"
+        for d in ("Hipotesis", "Experimentos/trazas", "Claims"):
+            (self.proj / d).mkdir(parents=True)
+        (self.proj / "_hub.md").write_text(HUB, encoding="utf-8")
+        self.write_h("inconclusa")
+        (self.proj / "Experimentos" / "E-0941.md").write_text(EXP, encoding="utf-8")
+        self.rec = self.proj / "Experimentos" / "trazas" / "E-0941.analysis.json"
+        self.rec.write_text(json.dumps(RECORD), encoding="utf-8")
+
+    def tearDown(self):
+        shutil.rmtree(self.vault, ignore_errors=True)
+
+    def write_h(self, status, review="false"):
+        (self.proj / "Hipotesis" / "H-0941 inventada.md").write_text(HYP.format(status=status, review=review),
+                                                                      encoding="utf-8")
+
+    def cli(self, *args):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = ln.main(list(args))
+        return code, buf.getvalue()
+
+    def new_line(self):
+        code, out = self.cli("new", "--vault", str(self.vault), "--title", "Widgets en sistemas reales",
+                             "--project", "PROJ-901", "--direction", "Entender los widgets.")
+        self.assertEqual(code, 0, out)
+        return json.loads(out)["line"]
+
+
+class TestLine(Base):
+    def test_new_and_link(self):
+        lid = self.new_line()
+        self.assertEqual(lid, "L-0001")
+        text = (self.vault / "Lineas" / "L-0001.md").read_text(encoding="utf-8")
+        self.assertIn("proyectos: [PROJ-901]", text)
+        self.assertIn("estado: activa", text)
+        code, out = self.cli("link", "--vault", str(self.vault), "--line", lid, "--project", "PROJ-999")
+        self.assertEqual(code, 3)
+
+    def test_unknown_project_is_refused(self):
+        code, _ = self.cli("new", "--vault", str(self.vault), "--title", "x", "--project", "PROJ-999")
+        self.assertEqual(code, 3)
+
+
+class TestHarvest(Base):
+    def test_an_inconclusive_result_is_a_finding_with_copied_figures(self):
+        lid = self.new_line()
+        code, out = self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        self.assertEqual(code, 0, out)
+        cur = ln.current(ln.read_ledger(self.vault, lid))
+        self.assertEqual(len(cur), 1)
+        f = cur[0]
+        self.assertEqual((f["tipo"], f["estado_fuente"], f["solidez"]), ("experimento", "inconclusa", 3))
+        self.assertEqual(f["cifras"]["valor"], 0.3)
+        self.assertEqual(f["cifras"]["ic"], [0.1, 0.5])
+        self.assertIn("H-0941 inconclusa por E-0941", f["resumen"])
+        note = (self.vault / "Lineas" / f"{lid}.md").read_text(encoding="utf-8")
+        self.assertIn("| F-0001 | experimento | 3 |", note)
+
+    def test_harvest_is_idempotent(self):
+        lid = self.new_line()
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        code, out = self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        self.assertEqual(json.loads(out)["added"], [])
+        self.assertEqual(len(ln.read_ledger(self.vault, lid)), 1)
+
+    def test_a_changed_source_supersedes(self):
+        lid = self.new_line()
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        self.write_h("apoyada")
+        _, out = self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        rep = json.loads(out)
+        self.assertEqual(rep["superseded"], ["F-0001"])
+        cur = ln.current(ln.read_ledger(self.vault, lid))
+        self.assertEqual([(c["id"], c["solidez"]) for c in cur], [("F-0002", 4)])
+
+    def test_review_flag_lowers_solidity(self):
+        self.write_h("inconclusa", review="true")
+        lid = self.new_line()
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        self.assertEqual(ln.current(ln.read_ledger(self.vault, lid))[0]["solidez"], 1)
+
+    def test_hand_written_record_is_less_solid(self):
+        rec = dict(RECORD)
+        rec.pop("generated_by")
+        self.rec.write_text(json.dumps(rec), encoding="utf-8")
+        lid = self.new_line()
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        self.assertEqual(ln.current(ln.read_ledger(self.vault, lid))[0]["solidez"], 2)
+
+    def test_open_hypotheses_are_not_findings_but_claims_are(self):
+        self.write_h("en_experimento")
+        (self.proj / "Claims" / "C-0941.md").write_text(CLAIM, encoding="utf-8")
+        lid = self.new_line()
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        cur = ln.current(ln.read_ledger(self.vault, lid))
+        self.assertEqual([(c["tipo"], c["fuente"]["id"], c["solidez"]) for c in cur], [("demostracion", "C-0941", 2)])
+
+
+class TestNext(Base):
+    def test_packet_and_set_next(self):
+        lid = self.new_line()
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        out = self.vault / "packet.md"
+        code, _ = self.cli("packet", "--vault", str(self.vault), "--line", lid, "--out", str(out))
+        self.assertEqual(code, 0)
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("F-0001", text)
+        self.assertIn("Qué hay que devolver", text)
+        md = self.vault / "next.md"
+        md.write_text("1. Candidato inventado.\n", encoding="utf-8")
+        code, _ = self.cli("set-next", "--vault", str(self.vault), "--line", lid, "--file", str(md), "--model", "m")
+        self.assertEqual(code, 0)
+        note = (self.vault / "Lineas" / f"{lid}.md").read_text(encoding="utf-8")
+        self.assertIn("Candidato inventado", note)
+        self.assertIn("Juicio de un modelo (m", note)
+
+
+if __name__ == "__main__":
+    unittest.main()
