@@ -86,6 +86,17 @@ diablo (`kairo:critique`) ataca cada uno; `line.py set-next` guarda la sección.
 **Modo paper** — fase posterior: elige línea, hallazgos y conferencia o revista;
 un panel de revisores dice qué falta; `assemble-manuscript` redacta.
 
+## Exploraciones (añadido 2026-12-30)
+
+Un paso que se responde leyendo (código, documentación, trackers, datos ya
+vistos) no es una hipótesis ni una medición, y se perdía como nota suelta. Es
+un objeto propio: `Projects/<slug>/Exploraciones/X-XXXX`, creado por
+`line.py explore` desde `templates/exploration-template.md`. Con
+`status: cerrada` y un `## Hallazgo` escrito, `harvest` lo recoge como
+hallazgo de tipo `exploracion`, siempre solidez 1 y etiquetado «exploratorio»:
+lo escribe un modelo y nadie lo adjudica. Un hallazgo cerrado sin `## Hallazgo`
+se rechaza.
+
 ## Qué queda al constructor
 
 Formato exacto del packet, mensajes, y la integración con la app (que sus vías

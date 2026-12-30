@@ -10,7 +10,11 @@ is written only by `harvest`, from objects that are already settled:
   from the experiment's analysis record (`trazas/E-XXXX.analysis.json`);
 * a study question in its design's publishable state, its figures copied from the
   `estimate-json` block of its `## Resultado`;
-* a claim (`Claims/C-XXXX.md`) that is probado, refutado or fallido.
+* a claim (`Claims/C-XXXX.md`) that is probado, refutado or fallido;
+* an exploration (`Exploraciones/X-XXXX *.md`, from `templates/exploration-template.md`)
+  with `status: cerrada`: reading code, documentation, trackers or already-seen
+  data. Its `## Hallazgo` is model-written, so it is always solidity 1 and
+  labelled «exploratorio».
 
 Inconclusive and negative results are findings too. The model never types a
 finding or a figure: `harvest` is idempotent (an unchanged source adds nothing)
@@ -24,6 +28,8 @@ Solidity (1–4) is computed by the rules in `solidity()`.
     line.py packet   --vault <v> --line L-XXXX --out <file> the «¿qué sigue?» packet (kairo:line)
     line.py set-next --vault <v> --line L-XXXX --file <md>  writes ## Qué sigue (model-written, labelled)
     line.py list     --vault <v>
+    line.py explore  --vault <v> --project PROJ-XXX --title <text> [--line L-XXXX]
+                     a new X-XXXX exploration note (vault-wide ids) from the template
 
 Never moves the status of any object. Exit codes: 0 ok · 3 refused · 1 error.
 Standard library only.
@@ -45,7 +51,7 @@ sys.path.insert(0, str(HERE.parent / "security"))
 import project_scan as ps  # noqa: E402
 from notes import read_note, section  # noqa: E402
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 TOOL = f"kairo/line@{__version__}"
 SCHEMA = "kairo/hallazgo@1"
 TERMINAL_H = ("apoyada", "refutada", "inconclusa", "evidencia_mixta")
@@ -325,6 +331,70 @@ def _from_claims(vault: Path, pdir: Path, pid: str) -> list[dict]:
     return out
 
 
+_X = re.compile(r"^(X-\d{4})\b")
+PLACEHOLDER = re.compile(r"^<.*>$", re.S)
+
+
+def _exploration_notes(vault: Path) -> list[Path]:
+    return sorted(p for p in vault.glob("Projects/*/Exploraciones/X-*.md") if _X.match(p.name))
+
+
+def next_exploration_id(vault: Path) -> str:
+    nums = [int(_X.match(p.name).group(1)[2:]) for p in _exploration_notes(vault)]
+    return f"X-{(max(nums) + 1) if nums else 1:04d}"
+
+
+def _slug(text: str) -> str:
+    s = re.sub(r"[^\w]+", "-", text.strip().lower(), flags=re.U).strip("-")
+    return s[:60] or "exploracion"
+
+
+def explore(vault: Path, project: str, title: str, lid: str | None = None,
+            today: str | None = None) -> tuple[str, Path]:
+    if not title.strip():
+        raise Refused("an exploration needs a title")
+    if not _PROJ.match(project):
+        raise Refused(f"{project!r} is not a project id (PROJ-XXX)")
+    pdir = _project_dir(vault, project)
+    if lid is not None:
+        read_line(vault, lid)
+    tpl = (HERE.parent.parent / "templates" / "exploration-template.md").read_text(encoding="utf-8")
+    xid = next_exploration_id(vault)
+    day = today or datetime.now(timezone.utc).date().isoformat()
+    text = (tpl.replace("id: X-XXXX", f"id: {xid}").replace("project: PROJ-XXX", f"project: {project}")
+               .replace("created: YYYY-MM-DD", f"created: {day}").replace("# <título>", f"# {xid} — {title.strip()}"))
+    text = text.replace("linea: L-XXXX", f"linea: {lid}" if lid else "linea: null")
+    p = pdir / "Exploraciones" / f"{xid} {_slug(title)}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8", newline="\n")
+    return xid, p
+
+
+def _from_explorations(vault: Path, pdir: Path, pid: str) -> list[dict]:
+    out = []
+    for p in sorted((pdir / "Exploraciones").glob("X-*.md")):
+        parsed = read_note(p)
+        if parsed is None:
+            continue
+        fm, body = parsed
+        if str(fm.get("status", "")) != "cerrada":
+            continue
+        xid = str(fm.get("id") or p.stem.split(" ")[0])
+        hallazgo = section(body, "Hallazgo").strip()
+        if not hallazgo or PLACEHOLDER.match(hallazgo):
+            raise Refused(f"{xid}: status cerrada but its ## Hallazgo is empty or still the placeholder")
+        out.append({
+            "tipo": "exploracion", "proyecto": pid, "fuente": {"id": xid, "ruta": _rel(vault, p)},
+            "estado_fuente": "cerrada", "cifras": {},
+            "resumen": f"{xid} (exploratorio, escrito por un modelo): {ps.first_text(hallazgo, 400)}",
+            "solidez": 1,
+            "motivos": ["exploración: lectura escrita por un modelo, no adjudicada ni verificada; "
+                        "citable solo etiquetada «exploratorio»"],
+            "clave": f"{xid}|cerrada|{_sha(p)}",
+        })
+    return out
+
+
 def _rel(vault: Path, p: Path | None) -> str | None:
     if p is None:
         return None
@@ -359,6 +429,7 @@ def harvest(vault: Path, lid: str) -> dict:
     for pid in projects_of(fm):
         pdir = _project_dir(vault, pid)
         found += _from_hypotheses(vault, pdir, pid) + _from_questions(vault, pdir, pid) + _from_claims(vault, pdir, pid)
+        found += _from_explorations(vault, pdir, pid)
     lp = ledger_path(vault, lid)
     with lp.open("a", encoding="utf-8", newline="\n") as fh:
         for f in found:
@@ -489,11 +560,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Research lines and their generated findings ledger.")
     ap.add_argument("--version", action="version", version=TOOL)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("new", "link", "harvest", "show", "packet", "set-next", "list"):
+    for name in ("new", "link", "harvest", "show", "packet", "set-next", "list", "explore"):
         s = sub.add_parser(name)
         s.add_argument("--vault", type=Path, required=True)
-        if name != "list" and name != "new":
+        if name not in ("list", "new", "explore"):
             s.add_argument("--line", required=True)
+        if name == "explore":
+            s.add_argument("--project", required=True)
+            s.add_argument("--title", required=True)
+            s.add_argument("--line")
         if name in ("show", "harvest", "list"):
             s.add_argument("--json", action="store_true")
         if name == "new":
@@ -513,6 +588,9 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "new":
             p = new(a.vault, a.title, a.project, a.direction, a.why)
             print(json.dumps({"tool": TOOL, "line": p.stem, "file": p.as_posix()}, ensure_ascii=False))
+        elif a.cmd == "explore":
+            xid, p = explore(a.vault, a.project, a.title, a.line)
+            print(json.dumps({"tool": TOOL, "id": xid, "file": p.as_posix()}, ensure_ascii=False))
         elif a.cmd == "link":
             print(json.dumps({"tool": TOOL, "line": a.line, "proyectos": link(a.vault, a.line, a.project)}))
         elif a.cmd == "harvest":

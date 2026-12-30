@@ -14,7 +14,8 @@ It is fed by one or more projects and lasts longer than any of them. Two rules:
   ledger, from objects that are already settled: a hypothesis in a terminal
   status (with the figures of its analysis record), a measurement in its
   publishable state (with its `estimate-json`), a claim probado / refutado /
-  fallido. An inconclusive or negative result is a finding. Solidity (1–4) is
+  fallido, an exploration with `status: cerrada` (always solidity 1,
+  labelled «exploratorio»). An inconclusive or negative result is a finding. Solidity (1–4) is
   computed by the script's rules; never edit the ledger or the generated block.
 - **«¿Qué sigue?» is judged against the frontier, not a venue.** What would we
   learn that is not known, what would each possible result decide, and what
@@ -47,6 +48,29 @@ It is idempotent. A source whose state or record changed adds a new entry that
 supersedes the old one; the old entry stays in the file. Report the ids added
 and superseded and the `show` lines. Commit the note and the ledger:
 `Harvest L-XXXX: <n> hallazgos nuevos`.
+
+## Explorations — a step answered by reading
+
+A cheap step that is answered by reading rather than measuring (where a value
+comes from in the code, what upstream has changed since, what the trackers
+say, a second look at data already seen) is an **exploration**, never a loose
+note:
+
+```
+python "${CLAUDE_PLUGIN_ROOT}/scripts/lines/line.py" explore --vault <vault> --project PROJ-XXX \
+    --line L-XXXX --title "<the question>"
+```
+
+It writes `Projects/<slug>/Exploraciones/X-XXXX <slug>.md` from
+`templates/exploration-template.md` (vault-wide ids). Fill `## Pregunta`,
+`## Método`, `## Evidencia` (every statement with a source pinned to a version)
+and `## Límites`; readers can be parallel subagents, each given a slice and the
+rules (read only, no downloads, no posting, «no encontrado» instead of a
+guess). Write `## Hallazgo` last, one or two sentences with the counts, then
+set `status: cerrada`, commit (`Exploration X-XXXX: <title>`) and harvest: it
+enters the ledger as solidity 1. It never moves any status, and a later
+hypothesis or measurement that rests on it must test it, not cite it as
+established.
 
 ## «¿Qué sigue?»
 
@@ -87,7 +111,8 @@ and superseded and the `show` lines. Commit the note and the ledger:
    `Next steps L-XXXX`.
 5. Tell the researcher the recommended step in two or three sentences, and
    that starting it is their call: a hypothesis goes through
-   `hypothesis-cycle`, a measurement through `plan-study`.
+   `hypothesis-cycle`, a measurement through `plan-study`, a step answered by
+   reading through `line.py explore` (above).
 
 ## Not here
 

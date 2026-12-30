@@ -172,5 +172,57 @@ class TestNext(Base):
         self.assertIn("Juicio de un modelo (m", note)
 
 
+class TestExploration(Base):
+    def fill(self, path, status="cerrada"):
+        text = path.read_text(encoding="utf-8")
+        text = text.replace("status: abierta", f"status: {status}")
+        text = text.replace("<una o dos frases: lo que se encontró, con los números que haya>",
+                            "Siete de los nueve widgets inventados vienen del fabricante.")
+        path.write_text(text, encoding="utf-8")
+
+    def test_explore_creates_numbered_note_from_template(self):
+        lid = self.new_line()
+        code, out = self.cli("explore", "--vault", str(self.vault), "--project", "PROJ-901", "--line", lid,
+                             "--title", "Origen de los widgets")
+        self.assertEqual(code, 0, out)
+        rep = json.loads(out)
+        self.assertEqual(rep["id"], "X-0001")
+        note = Path(rep["file"]).read_text(encoding="utf-8")
+        for needle in ("id: X-0001", "tipo: exploracion", "project: PROJ-901", f"linea: {lid}",
+                       "status: abierta", "## Pregunta", "## Método", "## Hallazgo", "## Evidencia", "## Límites"):
+            self.assertIn(needle, note)
+        code, out = self.cli("explore", "--vault", str(self.vault), "--project", "PROJ-901", "--title", "Otra")
+        self.assertEqual(json.loads(out)["id"], "X-0002")
+
+    def test_only_closed_explorations_are_findings_and_always_solidity_1(self):
+        lid = self.new_line()
+        _, out = self.cli("explore", "--vault", str(self.vault), "--project", "PROJ-901", "--line", lid,
+                          "--title", "Origen de los widgets")
+        path = Path(json.loads(out)["file"])
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        tipos = [c["tipo"] for c in ln.current(ln.read_ledger(self.vault, lid))]
+        self.assertNotIn("exploracion", tipos)
+        self.fill(path)
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        ex = [c for c in ln.current(ln.read_ledger(self.vault, lid)) if c["tipo"] == "exploracion"]
+        self.assertEqual(len(ex), 1)
+        self.assertEqual(ex[0]["solidez"], 1)
+        self.assertIn("Siete de los nueve", ex[0]["resumen"])
+        self.assertIn("exploratorio", ex[0]["resumen"])
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        self.assertEqual(len([c for c in ln.read_ledger(self.vault, lid) if c["tipo"] == "exploracion"]), 1)
+
+    def test_closed_exploration_without_hallazgo_is_refused(self):
+        lid = self.new_line()
+        _, out = self.cli("explore", "--vault", str(self.vault), "--project", "PROJ-901", "--line", lid,
+                          "--title", "Origen de los widgets")
+        path = Path(json.loads(out)["file"])
+        path.write_text(path.read_text(encoding="utf-8").replace("status: abierta", "status: cerrada"),
+                        encoding="utf-8")
+        code, out = self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        self.assertEqual(code, 3, out)
+        self.assertIn("X-0001", out)
+
+
 if __name__ == "__main__":
     unittest.main()
