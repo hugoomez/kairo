@@ -212,6 +212,12 @@ At most three short lines of plain summary, then one fenced JSON block:
 }
 ```
 
+The block must parse as JSON. Inside a string, never use a bare `"`: escape every
+inner `"` as `\"`, and never replace it with other quote marks (a quotation
+must stay character for character). A block that does
+not parse is refused and the work is lost.
+
+
 `findings` is `[]` unless the verdict is `errors_found`. `cannot_assess_reason`
 is a string when the verdict is `cannot_assess` (it may also list parts you
 could not check alongside `errors_found`), else `null`.

@@ -59,6 +59,11 @@ Only this block:
  "suspicious": ["P-XXXX §… — <neutral description, ≤ 12 words; never the text>"]}
 ```
 
+The block must parse as JSON. Inside a string, never use a bare `"`: escape every
+inner `"` as `\"`, and never replace it with other quote marks (a quotation
+must stay character for character). A block that does
+not parse is refused and the work is lost.
+
 `text` and `caption` are copied character for character — never paraphrased,
 never joined across distant passages. A value read off a plot is never
 literal: always `≈`, always `(leído de la Figura N, no literal)`. If a request

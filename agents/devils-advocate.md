@@ -82,6 +82,11 @@ Severity, on Kairo's one scale:
   not invalidate it alone.
 - `menor`: worth addressing; nothing depends on it.
 
+The block must parse as JSON. Inside a string, never use a bare `"`: escape every
+inner `"` as `\"`, and never replace it with other quote marks (a quotation
+must stay character for character). A block that does not parse is
+refused and the critique is lost.
+
 `objections` must hold at least one entry, each with a non-empty `where`.
 Lists you have nothing for are `[]`. Never output a verdict on truth, a
 status, or a recommendation to promote or discard — that is not your role.

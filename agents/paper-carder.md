@@ -90,6 +90,11 @@ of quotes would fill that session). So deliver it in two steps:
     "suspicious": [{"locator": "§…", "what": "…"}]}
    ```
 
+   The block must parse as JSON. Inside a string, never use a bare `"`: escape every
+   inner `"` as `\"`, and never replace it with other quote marks (a quotation
+   must stay character for character). A block that does
+   not parse is refused and the work is lost.
+
 2. Then end with **one line and nothing else**:
    `Ficha de P-XXXX entregada: N ítems.` — no quotes, no JSON, no summary.
 

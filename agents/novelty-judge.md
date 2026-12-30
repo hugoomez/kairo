@@ -62,6 +62,12 @@ Answer with this block and nothing after it:
 {"threat": true, "sentence": "<exact sentence from the abstract, or empty>", "severity": "crítico|importante|menor|", "judgement": "<one line: why, and what would settle it>"}
 ```
 
+The block must parse as JSON. Inside a string, never use a bare `"`: escape every
+inner `"` as `\"`, and never replace it with other quote marks (a quotation
+must stay character for character). A block that does
+not parse is refused and the work is lost.
+
+
 ## Question packet (`Tipo: pregunta`)
 
 A threat exists only if the abstract **reports a measurement** — an estimate,

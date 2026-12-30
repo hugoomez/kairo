@@ -59,3 +59,8 @@ Answer with exactly one fenced JSON block and nothing else, before or after it:
 ```json
 {"prs": [{"number": 12, "que": "<frases>", "por_que": "<frases>", "motivo": "explicito|inferido|no_consta", "relacionado": ["H-9001"]}]}
 ```
+
+The block must parse as JSON. Inside a string, never use a bare `"`: escape every
+inner `"` as `\"`, and never replace it with other quote marks (a quotation
+must stay character for character). A block that does
+not parse is refused and the work is lost.
