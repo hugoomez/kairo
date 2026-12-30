@@ -51,7 +51,7 @@ sys.path.insert(0, str(HERE.parent / "security"))
 import project_scan as ps  # noqa: E402
 from notes import read_note, section  # noqa: E402
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 TOOL = f"kairo/line@{__version__}"
 SCHEMA = "kairo/hallazgo@1"
 TERMINAL_H = ("apoyada", "refutada", "inconclusa", "evidencia_mixta")
@@ -380,17 +380,20 @@ def _from_explorations(vault: Path, pdir: Path, pid: str) -> list[dict]:
         if str(fm.get("status", "")) != "cerrada":
             continue
         xid = str(fm.get("id") or p.stem.split(" ")[0])
-        hallazgo = section(body, "Hallazgo").strip()
+        hallazgo = " ".join(section(body, "Hallazgo").split())
         if not hallazgo or PLACEHOLDER.match(hallazgo):
             raise Refused(f"{xid}: status cerrada but its ## Hallazgo is empty or still the placeholder")
+        if len(hallazgo) > 600:
+            hallazgo = hallazgo[:599].rstrip() + "…"
+        resumen = f"{xid} (exploratorio, escrito por un modelo): {hallazgo}"
         out.append({
             "tipo": "exploracion", "proyecto": pid, "fuente": {"id": xid, "ruta": _rel(vault, p)},
             "estado_fuente": "cerrada", "cifras": {},
-            "resumen": f"{xid} (exploratorio, escrito por un modelo): {ps.first_text(hallazgo, 400)}",
+            "resumen": resumen,
             "solidez": 1,
             "motivos": ["exploración: lectura escrita por un modelo, no adjudicada ni verificada; "
                         "citable solo etiquetada «exploratorio»"],
-            "clave": f"{xid}|cerrada|{_sha(p)}",
+            "clave": f"{xid}|cerrada|{_sha(p)}|{hashlib.sha256(resumen.encode()).hexdigest()[:16]}",
         })
     return out
 

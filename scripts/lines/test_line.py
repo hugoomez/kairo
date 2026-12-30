@@ -212,6 +212,26 @@ class TestExploration(Base):
         self.cli("harvest", "--vault", str(self.vault), "--line", lid)
         self.assertEqual(len([c for c in ln.read_ledger(self.vault, lid) if c["tipo"] == "exploracion"]), 1)
 
+    def test_multiline_hallazgo_is_kept_whole_and_a_fix_supersedes(self):
+        lid = self.new_line()
+        _, out = self.cli("explore", "--vault", str(self.vault), "--project", "PROJ-901", "--line", lid,
+                          "--title", "Origen de los widgets")
+        path = Path(json.loads(out)["file"])
+        self.fill(path)
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "Siete de los nueve widgets inventados vienen del fabricante.",
+            "Siete de los nueve widgets inventados\nvienen del fabricante; dos del montador."), encoding="utf-8")
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        ex = [c for c in ln.current(ln.read_ledger(self.vault, lid)) if c["tipo"] == "exploracion"]
+        self.assertIn("inventados vienen del fabricante; dos del montador.", ex[0]["resumen"])
+        old = dict(ex[0], resumen="cortado", clave=ex[0]["clave"].rsplit("|", 1)[0] + "|viejo")
+        lp = ln.ledger_path(self.vault, lid)
+        lp.write_text(json.dumps(old) + "\n", encoding="utf-8")
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        cur = [c for c in ln.current(ln.read_ledger(self.vault, lid)) if c["tipo"] == "exploracion"]
+        self.assertEqual(len(cur), 1)
+        self.assertEqual(cur[0]["supersedes"], old["id"])
+
     def test_closed_exploration_without_hallazgo_is_refused(self):
         lid = self.new_line()
         _, out = self.cli("explore", "--vault", str(self.vault), "--project", "PROJ-901", "--line", lid,
