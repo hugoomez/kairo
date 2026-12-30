@@ -45,7 +45,7 @@ sys.path.insert(0, str(HERE.parent / "security"))
 import project_scan as ps  # noqa: E402
 from notes import read_note, section  # noqa: E402
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 TOOL = f"kairo/line@{__version__}"
 SCHEMA = "kairo/hallazgo@1"
 TERMINAL_H = ("apoyada", "refutada", "inconclusa", "evidencia_mixta")
@@ -404,6 +404,22 @@ def render(vault: Path, lid: str, lpath: Path | None = None) -> None:
 # «¿Qué sigue?»
 # ---------------------------------------------------------------------------
 
+def sota_gap_titles(pdir: Path) -> list[str]:
+    """The bold titles of the numbered gaps in Estado-del-arte.md «Huecos identificados»
+    (titles only: the bullets under them cite paper text and stay out of the packet)."""
+    p = pdir / "Estado-del-arte.md"
+    if not p.is_file():
+        return []
+    text = p.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    m = re.search(r"^## (?:\d+\.\s*)?Huecos identificados\s*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not m:
+        return []
+    out = []
+    for g in re.finditer(r"^([0-9]+|[IVXLC]+)\.\s+\*\*(.+?)\*\*", m.group(1), re.M):
+        out.append(f"{g.group(1)}. {g.group(2).strip().rstrip('.')}")
+    return out
+
+
 def packet(vault: Path, lid: str) -> str:
     fm, body, _ = read_line(vault, lid)
     out = [f"# Paquete «¿qué sigue?» — {lid}: {fm.get('titulo', '')}", "",
@@ -430,7 +446,12 @@ def packet(vault: Path, lid: str) -> str:
                     out.append(f"- {f.get('aspecto')}: " + (f"{top.get('valor')} ({top.get('fuente')})" if top
                                                             else "sin mejor resultado declarado"))
         else:
-            out.append("(sin mapa de frontera: los huecos están solo en Estado-del-arte.md §6)")
+            out.append("(sin mapa de frontera: no hay «mejor resultado conocido» con el que comparar; "
+                       "los huecos salen de Estado-del-arte.md §6)")
+            gaps = sota_gap_titles(pdir)
+            if gaps:
+                out.append("### Huecos de Estado-del-arte.md §6 (solo títulos)")
+                out += [f"- {g}" for g in gaps]
         hyps, _ = ps.hypotheses(pdir)
         open_h = [h for h in hyps if h["status"] in ps.OPEN_STATUSES]
         if open_h:

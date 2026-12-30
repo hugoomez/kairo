@@ -155,6 +155,14 @@ class TestNext(Base):
         text = out.read_text(encoding="utf-8")
         self.assertIn("F-0001", text)
         self.assertIn("Qué hay que devolver", text)
+        (self.proj / "Estado-del-arte.md").write_text(
+            "## 6. Huecos identificados\n\n1. **Un hueco inventado.**\n   - detalle — P-0001 §1\nX. **Otro hueco.**\n\n## 7. Otra\n",
+            encoding="utf-8")
+        self.cli("packet", "--vault", str(self.vault), "--line", lid, "--out", str(out))
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("- 1. Un hueco inventado", text)
+        self.assertIn("- X. Otro hueco", text)
+        self.assertNotIn("P-0001", text)
         md = self.vault / "next.md"
         md.write_text("1. Candidato inventado.\n", encoding="utf-8")
         code, _ = self.cli("set-next", "--vault", str(self.vault), "--line", lid, "--file", str(md), "--model", "m")
