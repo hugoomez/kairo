@@ -51,7 +51,7 @@ sys.path.insert(0, str(HERE.parent / "security"))
 import project_scan as ps  # noqa: E402
 from notes import read_note, section  # noqa: E402
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"
 TOOL = f"kairo/line@{__version__}"
 SCHEMA = "kairo/hallazgo@1"
 TERMINAL_H = ("apoyada", "refutada", "inconclusa", "evidencia_mixta")
@@ -494,6 +494,53 @@ def sota_gap_titles(pdir: Path) -> list[str]:
     return out
 
 
+SOURCE_SECTIONS = {
+    "hipotesis": ("Claim",),
+    "experimento": ("Resultado", "Enmiendas"),
+    "exploracion": ("Pregunta", "Método", "Hallazgo", "Evidencia", "Límites"),
+    "medicion": ("Pregunta", "Población y marco", "Resultado"),
+    "claim": ("Enunciado", "Resultado"),
+}
+SECTION_CAP = 4000
+
+
+def _clip(text: str, cap: int = SECTION_CAP) -> str:
+    text = text.strip()
+    return text if len(text) <= cap else text[:cap].rstrip() + "\n[… recortado]"
+
+
+def _sections(path: Path | None, names: tuple[str, ...]) -> list[str]:
+    if path is None or not path.exists():
+        return []
+    parsed = read_note(path)
+    if parsed is None:
+        return []
+    out = []
+    for name in names:
+        body = section(parsed[1], name).strip()
+        if body:
+            out += [f"#### {name}", _clip(body), ""]
+    return out
+
+
+def _source_detail(vault: Path, e: dict) -> list[str]:
+    """The settled source's own sections (never a paper's text): what the critic needs to judge a step."""
+    src = e.get("fuente") or {}
+    path = vault / src["ruta"] if src.get("ruta") else None
+    out = [f"### {e['id']} — {src.get('id', '?')}"]
+    if e["tipo"] == "experimento":
+        out += _sections(path, SOURCE_SECTIONS["hipotesis"])
+        eid = src.get("experimento")
+        if path is not None and eid:
+            exps = _experiment_paths(path.parent.parent)
+            out += [f"#### Experimento {eid}"] + _sections(exps.get(eid), SOURCE_SECTIONS["experimento"])
+    elif e["tipo"] in SOURCE_SECTIONS:
+        out += _sections(path, SOURCE_SECTIONS[e["tipo"]])
+    else:
+        out += _sections(path, SOURCE_SECTIONS["claim"])
+    return out
+
+
 def packet(vault: Path, lid: str) -> str:
     fm, body, _ = read_line(vault, lid)
     out = [f"# Paquete «¿qué sigue?» — {lid}: {fm.get('titulo', '')}", "",
@@ -502,6 +549,12 @@ def packet(vault: Path, lid: str) -> str:
            "## Hallazgos actuales (generados; solidez 1–4)"]
     cur = current(read_ledger(vault, lid))
     out += [f"- {e['id']} [{e['tipo']}, solidez {e['solidez']}] {e['resumen']}" for e in cur] or ["- (ninguno)"]
+    if cur:
+        out += ["", "## Fuentes de los hallazgos",
+                "*Secciones de la nota de origen de cada hallazgo, tal como están en el vault "
+                f"(recortadas a {SECTION_CAP} caracteres por sección).*", ""]
+        for e in cur:
+            out += _source_detail(vault, e)
     for pid in projects_of(fm):
         pdir = _project_dir(vault, pid)
         out += ["", f"## Proyecto {pid}"]

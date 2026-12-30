@@ -93,10 +93,15 @@ established.
    Prefer steps that extend a finding the line already has (a wider sample, a
    second population, a fix and whether upstream accepts it) over new
    unrelated ones, unless a hueco is clearly more valuable.
-3. **Devil's advocate on each.** Write each candidate to a file **followed by
-   the whole line packet from step 1** (the critic needs the findings, the
-   huecos and the open hypotheses to judge it; without them most of its answer
-   is `cannot_assess`). Run the `critique` skill on it as a decision
+3. **Devil's advocate on each.** Write each candidate to a file, followed by
+   a `## Otros candidatos de esta ronda` list (one line each: what it is), then
+   **the whole line packet from step 1**. The packet carries each finding's
+   source sections (the hypothesis claim, the experiment's `## Resultado` and
+   `## Enmiendas`, the exploration's sections), the huecos and the open
+   hypotheses; without them most of the critic's answer is `cannot_assess`.
+   Each candidate states its decision rule **before** the critique: mutually
+   exclusive branches covering every outcome, denominators and exclusions
+   fixed, predictions by name when a finding already predicts them. Run the `critique` skill on it as a decision
    (`critique_note.py packet --target decision --text-file <file>`), all the
    candidates in the same turn, and file each note with `critique_note.py write
    --project <slug>` and the critic's model from `config/models.toml`

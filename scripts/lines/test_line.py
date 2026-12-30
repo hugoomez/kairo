@@ -244,5 +244,33 @@ class TestExploration(Base):
         self.assertIn("X-0001", out)
 
 
+class TestPacketSources(Base):
+    def test_packet_carries_each_finding_source(self):
+        long_claim = "Una afirmación inventada sobre widgets " + "muy larga " * 60 + "FIN-DE-LA-AFIRMACION."
+        text = HYP.format(status="inconclusa", review="false").replace(
+            "Una afirmación inventada sobre widgets.", long_claim)
+        (self.proj / "Hipotesis" / "H-0941 inventada.md").write_text(text, encoding="utf-8")
+        (self.proj / "Experimentos" / "E-0941.md").write_text(
+            EXP + "\n## Trabajo previo\n\nNO-DEBE-SALIR\n\n## Enmiendas\n\nA1: se cambió el widget inventado.\n",
+            encoding="utf-8")
+        lid = self.new_line()
+        _, out = self.cli("explore", "--vault", str(self.vault), "--project", "PROJ-901", "--line", lid,
+                          "--title", "Origen de los widgets")
+        xp = Path(json.loads(out)["file"])
+        xp.write_text(xp.read_text(encoding="utf-8").replace("status: abierta", "status: cerrada").replace(
+            "<una o dos frases: lo que se encontró, con los números que haya>", "Siete de nueve.").replace(
+            "<tabla o lista: cada afirmación con su fuente (URL fijada a una versión, fichero y líneas)>",
+            "| widget | fuente |\n|---|---|\n| w1 | https://example.invalid/w1 |"), encoding="utf-8")
+        self.cli("harvest", "--vault", str(self.vault), "--line", lid)
+        out = self.vault / "packet.md"
+        self.cli("packet", "--vault", str(self.vault), "--line", lid, "--out", str(out))
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("## Fuentes de los hallazgos", text)
+        self.assertIn("FIN-DE-LA-AFIRMACION.", text)
+        self.assertIn("A1: se cambió el widget inventado.", text)
+        self.assertIn("https://example.invalid/w1", text)
+        self.assertNotIn("NO-DEBE-SALIR", text)
+
+
 if __name__ == "__main__":
     unittest.main()
