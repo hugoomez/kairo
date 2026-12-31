@@ -504,9 +504,13 @@ SOURCE_SECTIONS = {
     "experimento": ("Resultado", "Enmiendas"),
     "exploracion": ("Pregunta", "Método", "Hallazgo", "Evidencia", "Límites"),
     "medicion": ("Pregunta", "Población y marco", "Resultado"),
+    "piloto": ("Pregunta", "Población y marco", "Resultado"),
     "claim": ("Enunciado", "Resultado"),
 }
 SECTION_CAP = 4000
+# From a question's linked plan: what each estimand is and what the result decides.
+PLAN_SECTIONS = ("Estimandos", "Inclusión y exclusión", "Decisión")
+_EST_BLOCK = re.compile(r"```estimate-json\n.*?```\n?", re.S)
 
 
 def _clip(text: str, cap: int = SECTION_CAP) -> str:
@@ -514,7 +518,7 @@ def _clip(text: str, cap: int = SECTION_CAP) -> str:
     return text if len(text) <= cap else text[:cap].rstrip() + "\n[… recortado]"
 
 
-def _sections(path: Path | None, names: tuple[str, ...]) -> list[str]:
+def _sections(path: Path | None, names: tuple[str, ...], prefix: str = "") -> list[str]:
     if path is None or not path.exists():
         return []
     parsed = read_note(path)
@@ -523,9 +527,25 @@ def _sections(path: Path | None, names: tuple[str, ...]) -> list[str]:
     out = []
     for name in names:
         body = section(parsed[1], name).strip()
+        if name == "Resultado":
+            # The figures are already in the table above it; the raw block only eats the cap.
+            body = _EST_BLOCK.sub("(bloque estimate-json omitido: las cifras son las de la tabla)\n", body).strip()
         if body:
-            out += [f"#### {name}", _clip(body), ""]
+            out += [f"#### {prefix}{name}", _clip(body), ""]
     return out
+
+
+def _plan_sections(vault: Path, qpath: Path | None) -> list[str]:
+    parsed = read_note(qpath) if qpath is not None and qpath.exists() else None
+    plan_id = str((parsed[0] if parsed else {}).get("linked_plan") or "").strip()
+    if not plan_id:
+        return []
+    try:
+        import study_gates as sg
+        ppath, _ = sg.find_plan(vault, plan_id)
+    except (ImportError, Exception):  # noqa: BLE001 - a missing plan only shortens the packet
+        ppath = None
+    return _sections(ppath, PLAN_SECTIONS, prefix=f"Plan {plan_id} · ") if ppath else []
 
 
 def _source_detail(vault: Path, e: dict) -> list[str]:
@@ -541,6 +561,8 @@ def _source_detail(vault: Path, e: dict) -> list[str]:
             out += [f"#### Experimento {eid}"] + _sections(exps.get(eid), SOURCE_SECTIONS["experimento"])
     elif e["tipo"] in SOURCE_SECTIONS:
         out += _sections(path, SOURCE_SECTIONS[e["tipo"]])
+        if e["tipo"] in ("medicion", "piloto"):
+            out += _plan_sections(vault, path)
     else:
         out += _sections(path, SOURCE_SECTIONS["claim"])
     return out

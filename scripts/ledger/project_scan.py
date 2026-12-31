@@ -199,11 +199,18 @@ def experiments(pdir: Path) -> tuple[list[dict], int]:
 
 
 def first_text(s: str, limit: int = 300) -> str:
+    """The first paragraph that is not a placeholder, its hard-wrapped lines joined."""
+    para: list[str] = []
     for ln in s.splitlines():
         ln = ln.strip()
-        if ln and not ln.startswith(("<", "<!--")):
-            return ln if len(ln) <= limit else ln[: limit - 1].rstrip() + "…"
-    return ""
+        if para:
+            if not ln:
+                break
+            para.append(ln)
+        elif ln and not ln.startswith(("<", "<!--")):
+            para.append(ln)
+    text = " ".join(para)
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def confirmatory(e: dict) -> bool:

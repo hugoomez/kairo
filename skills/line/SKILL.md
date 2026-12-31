@@ -101,7 +101,18 @@ established.
    hypotheses; without them most of the critic's answer is `cannot_assess`.
    Each candidate states its decision rule **before** the critique: mutually
    exclusive branches covering every outcome, denominators and exclusions
-   fixed, predictions by name when a finding already predicts them. Run the `critique` skill on it as a decision
+   fixed, predictions by name when a finding already predicts them.
+   **Tabulate the rule before the critique:** write it as branches over the
+   counts it will observe and run
+   `python "${CLAUDE_PLUGIN_ROOT}/scripts/analysis/decision_rules.py" check --rules <file>.json`
+   with the ranges still possible (`restricciones`: what the line's findings
+   already fix, e.g. counts already measured), the interval the rule names, the
+   predicted outcome and the branch it should land in (`espera`). Exit 4 lists
+   outcomes no branch covers, outcomes two branches cover, branches no possible
+   outcome reaches, and a prediction that lands somewhere else: fix the rule
+   until it exits 0, and append its text report to the candidate. A rule whose
+   expected outcome falls in its residual branch, or whose deciding branch is
+   already ruled out, is the commonest flaw a critic finds. Run the `critique` skill on it as a decision
    (`critique_note.py packet --target decision --text-file <file>`), all the
    candidates in the same turn, and file each note with `critique_note.py write
    --project <slug>` and the critic's model from `config/models.toml`

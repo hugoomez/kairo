@@ -195,7 +195,16 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/ledger/plan_blocks.py" show Projects/<slug
 ```
 
 Exit 3 prints what is wrong. Fix it, and ask the researcher if the fix is not
-purely syntactic. Anything still open stays an open question. Never freeze a
+purely syntactic.
+
+**A decision rule over counts** (a pilot's `## Decisión`, or any branch the
+plan reads off a count or an interval): tabulate it before showing the plan.
+Write the branches and the still-possible ranges to a JSON file and run
+`python "${CLAUDE_PLUGIN_ROOT}/scripts/analysis/decision_rules.py" check --rules <file>`
+with the predicted outcome and the branch it should land in. Exit 4 means a
+gap, an overlap, an unreachable branch or a prediction landing elsewhere: fix
+the rule with the researcher. Exit 0's report goes into the plan under the
+rule. Anything still open stays an open question. Never freeze a
 plan with a gap the researcher has not closed.
 
 Show the researcher the finished plan, section by section.

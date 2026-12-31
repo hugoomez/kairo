@@ -314,3 +314,25 @@ class TestPilot(Base):
         self.assertEqual(pil[0]["solidez"], 2)
         self.assertIn("no citable", pil[0]["resumen"])
         self.assertEqual(pil[0]["fuente"]["id"], "QP-0941")
+
+
+class TestFirstText(unittest.TestCase):
+    def test_a_hard_wrapped_paragraph_is_joined_and_stops_at_the_blank_line(self):
+        self.assertEqual(ln.ps.first_text("<placeholder>\n\nUna pregunta\npartida en dos.\n\nOtra cosa."),
+                         "Una pregunta partida en dos.")
+
+
+class TestPilotPacket(TestPilot):
+    def test_packet_carries_the_pilot_plan_and_drops_the_raw_block(self):
+        lid = self.new_line()
+        self.write_pilot("explorada")
+        (self.proj / "Pilotos" / "MP-0941.md").write_text(
+            "---\nid: MP-0941\nquestion: QP-0941\n---\n\n## Estimandos\n\npil-1: widgets que giran.\n\n"
+            "## Decisión\n\nSi giran todos, se sigue.\n", encoding="utf-8")
+        ln.harvest(self.vault, lid)
+        out = self.vault / "p.md"
+        self.cli("packet", "--vault", str(self.vault), "--line", lid, "--out", str(out))
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("Plan MP-0941 · Estimandos", text)
+        self.assertIn("Si giran todos, se sigue.", text)
+        self.assertNotIn('"estimates"', text)
