@@ -514,6 +514,23 @@ input changed since the last run, or something upstream is stale). Both name
 datasets only by name, so they work on sensitive data. Never read the `.log`
 of a sensitive stage: the data guard does not cover it.
 
+## Ejecución por unidades
+
+When the measurement runs once per unit (a program, a repository, a host) and
+each run can fail on its own, declare it in `units.toml` in the code
+repository and run it with
+`python "${CLAUDE_PLUGIN_ROOT}/scripts/study/units.py" run --file <repo>/units.toml`
+(the docstring has the format). It refuses uncommitted code, records every
+attempt (start and end, commit, exit code, output sha256, log) in
+`<state>/intentos.jsonl`, skips the units already measured on this commit and
+tries again the ones that failed or were interrupted. A fixed adapter or probe
+is `units.py supersede --unit U --reason "…"`, never a deleted file or a
+hand-kept list of superseded runs. `units.py status` says what is left;
+`units.py collect --out <table.csv>` joins the current successful attempt of
+every unit (refusing missing units and mixed commits) and prints the sha256 to
+register as the units dataset. Run it in the foreground in chunks
+(`--only` / `--max`) when a unit takes minutes.
+
 ## Common mistakes
 
 - **Guessing a column, filter or floor** so the plan "parses". The plan
