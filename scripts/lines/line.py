@@ -9,7 +9,8 @@ is written only by `harvest`, from objects that are already settled:
   evidencia_mixta), one finding per adjudicating experiment, its figures copied
   from the experiment's analysis record (`trazas/E-XXXX.analysis.json`);
 * a study question in its design's publishable state, its figures copied from the
-  `estimate-json` block of its `## Resultado`;
+  `estimate-json` block of its `## Resultado`. A pilot (a design with
+  `citable = false`) is a finding too, solidity 2 and labelled «piloto, no citable»;
 * a claim (`Claims/C-XXXX.md`) that is probado, refutado or fallido;
 * an exploration (`Exploraciones/X-XXXX *.md`, from `templates/exploration-template.md`)
   with `status: cerrada`: reading code, documentation, trackers or already-seen
@@ -51,7 +52,7 @@ sys.path.insert(0, str(HERE.parent / "security"))
 import project_scan as ps  # noqa: E402
 from notes import read_note, section  # noqa: E402
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 TOOL = f"kairo/line@{__version__}"
 SCHEMA = "kairo/hallazgo@1"
 TERMINAL_H = ("apoyada", "refutada", "inconclusa", "evidencia_mixta")
@@ -212,6 +213,8 @@ def solidity(kind: str, state: str, *, record: dict | None = None, review: bool 
         return 2, [f"un experimento ({state}); registro de análisis escrito a mano o ausente"]
     if kind == "medicion":
         return 3, [f"medición en su estado publicable ({state})"]
+    if kind == "piloto":
+        return 2, [f"piloto {state}: medido y reproducible, con plan sin congelar; no citable"]
     if kind == "demostracion":
         return (4, ["lema o teorema probado con firma del investigador"]) if signed and state == "probado" \
             else (2, [f"lema o teorema {state} sin firma registrada"])
@@ -281,8 +284,9 @@ def _from_questions(vault: Path, pdir: Path, pid: str) -> list[dict]:
     out = []
     for d in dz.load().values():
         folder, pub = d.get("folder"), d.get("publishable")
-        if not folder or not pub or d.get("citable", True) is False:
+        if not folder or not pub:
             continue
+        pilot = d.get("citable", True) is False
         for p in sorted((pdir / folder).glob(f"{d['prefix']}-*.md")):
             parsed = read_note(p)
             if parsed is None:
@@ -293,13 +297,14 @@ def _from_questions(vault: Path, pdir: Path, pid: str) -> list[dict]:
                 continue
             est, _ = sg._stored_estimate(p)
             qid = str(fm.get("id") or p.stem.split(" ")[0])
-            sol, why = solidity("medicion", state, review=_flag(fm))
+            sol, why = solidity("piloto" if pilot else "medicion", state, review=_flag(fm))
             pregunta = ps.first_text(section(body, "Pregunta"))
             out.append({
-                "tipo": "medicion", "proyecto": pid,
+                "tipo": "piloto" if pilot else "medicion", "proyecto": pid,
                 "fuente": {"id": qid, "ruta": _rel(vault, p)},
                 "estado_fuente": state, "cifras": est or {},
-                "resumen": f"{qid} {state}" + (f": {pregunta}" if pregunta else ""),
+                "resumen": f"{qid} {state}" + (" (piloto, no citable)" if pilot else "")
+                           + (f": {pregunta}" if pregunta else ""),
                 "solidez": sol, "motivos": why,
                 "clave": f"{qid}|{state}|{hashlib.sha256(json.dumps(est or {}, sort_keys=True).encode()).hexdigest()}",
             })

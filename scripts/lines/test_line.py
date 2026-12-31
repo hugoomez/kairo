@@ -1,6 +1,6 @@
 """Tests for line.py. Run: python -m unittest scripts/lines/test_line.py
 
-Every id, number and sentence here is invented (PROJ-901, H-0941, E-0941, Q-0941, C-0941)."""
+Every id, number and sentence here is invented (PROJ-901, H-0941, E-0941, Q-0941, QP-0941, C-0941)."""
 
 from __future__ import annotations
 
@@ -274,3 +274,43 @@ class TestPacketSources(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PILOT = """---
+id: QP-0941
+project: PROJ-901
+design: piloto
+status: {status}
+linked_plan: MP-0941
+---
+
+## Pregunta
+
+¿Cuántos widgets inventados giran?
+
+## Resultado
+
+```estimate-json
+{{"plan": "MP-0941", "estimates": [{{"id": "pil-1", "type": "proporcion", "value": 0.5, "lo": 0.2, "hi": 0.8, "n": 6}}]}}
+```
+"""
+
+
+class TestPilot(Base):
+    def write_pilot(self, status):
+        d = self.proj / "Pilotos"
+        d.mkdir(exist_ok=True)
+        (d / "QP-0941.md").write_text(PILOT.format(status=status), encoding="utf-8")
+
+    def test_an_explored_pilot_is_a_labelled_solidity_2_finding(self):
+        lid = self.new_line()
+        self.write_pilot("abierta")
+        ln.harvest(self.vault, lid)
+        self.assertFalse([e for e in ln.read_ledger(self.vault, lid) if e["tipo"] == "piloto"])
+        self.write_pilot("explorada")
+        ln.harvest(self.vault, lid)
+        pil = [e for e in ln.read_ledger(self.vault, lid) if e["tipo"] == "piloto"]
+        self.assertEqual(len(pil), 1)
+        self.assertEqual(pil[0]["solidez"], 2)
+        self.assertIn("no citable", pil[0]["resumen"])
+        self.assertEqual(pil[0]["fuente"]["id"], "QP-0941")

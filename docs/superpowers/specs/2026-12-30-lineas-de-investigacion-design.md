@@ -74,7 +74,7 @@ Reglas de solidez (primera versión):
 |---|---|
 | 4 | hipótesis `apoyada` (dos experimentos + verificación), o lema/teorema `probado` |
 | 3 | hipótesis terminal con un experimento confirmatorio válido y registro generado que reproduce; medición en su estado publicable |
-| 2 | lo mismo con registro escrito a mano, o resultado intermedio / peldaño |
+| 2 | lo mismo con registro escrito a mano, resultado intermedio / peldaño, o piloto `explorada` (medido y reproducible, plan sin congelar; etiquetado «piloto, no citable») |
 | 1 | cualquier fuente con `needs_human_review: true` (motivo visible) |
 
 **«¿Qué sigue?»** — skill `kairo:line`. `line.py packet` reúne los hallazgos, los
