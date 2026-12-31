@@ -141,7 +141,7 @@ class SemillasMotor(unittest.TestCase):
         code, out = self.correr("--vault", str(vault), "--project", "PROJ-900", "--max-huecos", "1")
         self.assertEqual(code, 0, out)
         ruta = proj / "Motor" / "semillas.toml"
-        self.assertEqual(Path(out["semillas"]), ruta)
+        self.assertEqual(Path(out["semillas"]).resolve(), ruta.resolve())  # 8.3 short names on CI
         primero = ruta.read_bytes()
         d = tomllib.loads(primero.decode("utf-8"))
         self.assertEqual(out["por_tipo"], {"hueco": 1, "frontera": 2, "anomalia": 2, "capacidad": 1})
