@@ -121,6 +121,16 @@ def load(rules: dict):
     return ranges, iv, branches, restr, orden
 
 
+_CACHE: dict = {}
+
+
+def _interval(method: str, k: int, n: int, conf: float) -> tuple[float, float]:
+    key = (method, k, n, conf)
+    if key not in _CACHE:
+        _CACHE[key] = wilson(k, n, conf) if method == "wilson" else clopper_pearson(k, n, 1 - conf)
+    return _CACHE[key]
+
+
 def _env(point: dict, iv: dict | None) -> dict:
     env = dict(point)
     if iv is not None:
@@ -129,7 +139,7 @@ def _env(point: dict, iv: dict | None) -> dict:
         if n <= 0 or k < 0 or k > n:
             env.update(lo=0.0, hi=1.0, p=0.0, _invalid=True)
             return env
-        lo, hi = wilson(k, n, conf) if iv["metodo"] == "wilson" else clopper_pearson(k, n, 1 - conf)
+        lo, hi = _interval(iv["metodo"], k, n, conf)
         env.update(lo=lo, hi=hi, p=k / n)
     return env
 
