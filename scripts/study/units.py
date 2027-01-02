@@ -5,6 +5,7 @@
     units.py status    --file <repo>/units.toml [--json]
     units.py supersede --file <repo>/units.toml --unit U --reason "<why>"
     units.py collect   --file <repo>/units.toml --out <table.csv> [--allow-missing]
+    units.py table     --file <repo>/units.toml [--allow-missing]
 
 units.toml (in the code repository, committed with the code):
 
@@ -43,6 +44,17 @@ added. It refuses when a unit has no successful attempt, or when the units ran o
 than one commit, unless `--allow-missing` (missing units are listed in its output) /
 `--mixed-commits`. It prints the table's sha256: register it as the units dataset.
 
+table runs collect into `[tabla].collected` and then `[tabla].command` (an argv, no shell,
+cwd = the repository; `{collected}` and `{output}` are replaced) to turn it into the study's
+units table at `[tabla].output`, refusing uncommitted code. It prints both sha256s and the
+commit: register `collected` as the root dataset and `output` derived from it
+(`lineage.py register` / `register-derived --script <the command's script>`).
+
+    [tabla]
+    collected = "{state}/sondas.csv"
+    command = ["python", "tools/unidades.py", "--sondas", "{collected}", "--out", "{output}"]
+    output = "{state}/unidades.csv"
+
 Exit 0 ok · 2 a unit failed (run) or units are missing (collect) · 3 refused · 1 error.
 Python 3.11+ (tomllib). Standard library only.
 """
@@ -62,7 +74,7 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 TOOL = f"kairo/units@{__version__}"
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$")
 _PH = re.compile(r"\{(unit|output|state|var:[A-Za-z_][A-Za-z0-9_]*)\}")
@@ -142,8 +154,15 @@ def load(file: Path) -> dict:
     env = run.get("env") or {}
     if not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
         raise Refused("[run].env: textos")
+    tabla = spec.get("tabla")
+    if tabla is not None:
+        if not (isinstance(tabla, dict) and all(k in tabla for k in ("collected", "command", "output"))):
+            raise Refused("[tabla] necesita collected, command y output")
+        tcmd = tabla["command"]
+        if not (isinstance(tcmd, list) and tcmd and all(isinstance(x, str) for x in tcmd)):
+            raise Refused("[tabla].command: una lista de palabras (argv, sin shell)")
     return {"name": str(run["name"]), "repo": repo, "state": state, "command": cmd, "output": run["output"],
-            "timeout": timeout, "env": env, "units": units, "file": file.resolve()}
+            "timeout": timeout, "env": env, "units": units, "file": file.resolve(), "tabla": tabla}
 
 
 def _inside(p: Path, root: Path) -> bool:
@@ -351,11 +370,42 @@ def collect(spec: dict, out: Path, *, allow_missing: bool = False, mixed_commits
             "unidades": len(use), "faltan": missing, "commits": commits, "sha256": _sha(out)}
 
 
+def _state_path(spec: dict, text: str) -> Path:
+    p = Path(text.replace("{state}", str(spec["state"]).replace("\\", "/")))
+    return p if p.is_absolute() else spec["repo"] / p
+
+
+def table(spec: dict, *, allow_missing: bool = False) -> dict:
+    t = spec.get("tabla")
+    if t is None:
+        raise Refused("units.toml no tiene [tabla]")
+    if dirty(spec["repo"]):
+        raise Refused("el repositorio de código tiene cambios sin commit: la tabla debe atribuirse a un commit")
+    collected = _state_path(spec, t["collected"])
+    output = _state_path(spec, t["output"])
+    c = collect(spec, collected, allow_missing=allow_missing)
+    if not c["ok"] and not allow_missing:
+        return {**c, "tabla": None}
+    argv = [a.replace("{collected}", str(collected).replace("\\", "/"))
+             .replace("{output}", str(output).replace("\\", "/")) for a in t["command"]]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.exists():
+        output.unlink()
+    env = {**os.environ, **spec["env"]}
+    p = subprocess.run(argv, cwd=spec["repo"], env=env, capture_output=True, text=True, encoding="utf-8")
+    if p.returncode != 0 or not output.exists():
+        raise Refused(f"[tabla].command falló (exit {p.returncode}): {(p.stderr or p.stdout).strip()[-400:]}")
+    return {"tool": TOOL, "ok": c["ok"], "faltan": c["faltan"], "commit": head(spec["repo"]),
+            "collected": str(collected).replace("\\", "/"), "collected_sha256": c["sha256"],
+            "output": str(output).replace("\\", "/"), "output_sha256": _sha(output),
+            "commits_unidades": c["commits"], "argv": argv}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="units.py", description=__doc__.splitlines()[0])
     ap.add_argument("--version", action="version", version=TOOL)
     sub = ap.add_subparsers(dest="mode", required=True)
-    for name in ("run", "status", "supersede", "collect"):
+    for name in ("run", "status", "supersede", "collect", "table"):
         p = sub.add_parser(name)
         p.add_argument("--file", required=True, type=Path)
     sub.choices["run"].add_argument("--only", nargs="+")
@@ -368,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.choices["collect"].add_argument("--out", required=True, type=Path)
     sub.choices["collect"].add_argument("--allow-missing", action="store_true")
     sub.choices["collect"].add_argument("--mixed-commits", action="store_true")
+    sub.choices["table"].add_argument("--allow-missing", action="store_true")
     a = ap.parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -392,6 +443,10 @@ def main(argv: list[str] | None = None) -> int:
         if a.mode == "supersede":
             print(json.dumps(supersede(spec, a.unit, a.reason), ensure_ascii=False))
             return 0
+        if a.mode == "table":
+            r = table(spec, allow_missing=a.allow_missing)
+            print(json.dumps(r, ensure_ascii=False, indent=2))
+            return 0 if r["ok"] else 2
         r = collect(spec, a.out, allow_missing=a.allow_missing, mixed_commits=a.mixed_commits)
         print(json.dumps(r, ensure_ascii=False, indent=2))
         return 0 if r["ok"] else 2

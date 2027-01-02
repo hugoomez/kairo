@@ -89,6 +89,24 @@ def _derive(env, name="parseado", path=None, sources=("crudo",), **kw):
                                     "a" * 40, **kw)
 
 
+# ---- register (a root, as the app does) ----------------------------------------
+
+def test_register_root_like_the_app_and_never_rewrites(env):
+    nuevo = env["fuera"] / "recogido.csv"
+    nuevo.write_text("programa,negocia\nwidget,1\n", encoding="utf-8")
+    res = lineage.register_root(env["vault"], "demo", "recogido", str(nuevo), by="tester")
+    e = lineage.find(_registry(env), "recogido")
+    assert e["sha256"] == _sha(nuevo.read_bytes()) == res["sha256"] and e["kind"] == "file"
+    assert "derived_from" not in e and e["sensitive"] is False and e["by"] == "tester"
+    assert _git(env["vault"], "show", "--name-only", "--format=", "HEAD") == "Projects/demo/Datos/registro.json"
+    with pytest.raises(lineage.Refused, match="no se reescribe"):
+        lineage.register_root(env["vault"], "demo", "recogido", str(nuevo))
+    with pytest.raises(lineage.Refused, match="fuera del vault"):
+        lineage.register_root(env["vault"], "demo", "dentro", str(env["reg"]))
+    # a derived dataset can name the root as its source
+    _derive(env, sources=("recogido",))
+
+
 # ---- register-derived ----------------------------------------------------------
 
 def test_register_appends_entry_with_lineage(env):

@@ -5,6 +5,8 @@
                                 --script S --commit C [--repo R] [--params JSON]
                                 [--sensitive | --no-sensitive] [--rederive]
                                 [--produced-at ISO] [--by WHO] [--no-commit]
+    lineage.py register --vault V --project <slug> --name N --path ABS [--sensitive]
+                        [--by WHO] [--no-commit]
     lineage.py show   --vault V --project <slug> --name N [--text]
     lineage.py verify --vault V --project <slug> [--name N]
 
@@ -19,7 +21,9 @@ files, bytes, sha256, registered_at, by, sensitive) may carry its lineage:
     produced_at   when the output was produced (ISO 8601)
 
 An entry without `derived_from` (or with an empty one) is a root: raw data registered as
-it is, such as a collection. `study_gates.plan_frozen` applies its data-before-freeze rule
+it is, such as a collection. `register` writes one exactly as the app does (name, path,
+fingerprint, registered_at, by, sensitive) and commits the registry alone; it never rewrites
+an existing name, so the first commit holding a dataset stays the one the freeze gate reads. `study_gates.plan_frozen` applies its data-before-freeze rule
 to the roots of the units dataset's lineage.
 
 register-derived fingerprints the output exactly as the app does (a file: its sha256; a
@@ -456,6 +460,45 @@ def register_derived(vault: Path, slug: str, name: str, path: str | None, source
     return result
 
 
+def register_root(vault: Path, slug: str, name: str, path: str, *, sensitive: bool = False,
+                  by: str | None = None, do_commit: bool = True) -> dict:
+    """Register a raw dataset (no lineage) exactly as the app does: name, path, fingerprint."""
+    vault = Path(vault)
+    if not vault.is_dir():
+        raise Refused("no existe la carpeta del vault")
+    reg = registry_path(vault, slug)
+    if not isinstance(name, str) or name != name.strip() or not NAME.match(name):
+        raise Refused("--name: de 1 a 80 letras, cifras, espacios, . _ -")
+    out = Path(str(path or "").strip())
+    if not out.is_absolute():
+        raise Refused("--path debe ser una ruta absoluta")
+    out = Path(os.path.abspath(out))
+    if not out.exists():
+        raise Refused("no existe lo que se quiere registrar")
+    if within(out, vault) or within(vault, out):
+        raise Refused("los datos van fuera del vault (el vault es un repositorio git de notas)")
+    entries = read_registry(reg)
+    if any(isinstance(e, dict) and str(e.get("name", "")).casefold() == name.casefold() for e in entries):
+        raise Refused(f"ya hay un dataset llamado «{name}»: un dataset registrado no se reescribe")
+    for e in entries:
+        ep = e.get("path") if isinstance(e, dict) else None
+        if isinstance(ep, str) and Path(ep).is_absolute() and (within(out, ep) or within(ep, out)):
+            raise Refused(f"la ruta coincide o se solapa con el dataset «{e.get('name')}»")
+    fp = fingerprint(out)
+    entry = {"name": name, "path": str(out).replace("\\", "/"), **fp, "registered_at": now_iso(),
+             "by": by or _git_user(vault), "sensitive": bool(sensitive)}
+    now = read_registry(reg)
+    if any(isinstance(e, dict) and str(e.get("name", "")).casefold() == name.casefold() for e in now):
+        raise Refused(f"ya hay un dataset llamado «{name}»")
+    now.append(entry)
+    write_registry(reg, now)
+    result = {"dataset": name, **fp, "sensitive": bool(sensitive), "vault_commit": None}
+    if do_commit:
+        tag = " (sensible)" if sensitive else ""
+        result["vault_commit"] = commit_only(vault, [reg], f"Datos {slug}: registrar «{name}»{tag}")
+    return result
+
+
 # ---- show / verify ----------------------------------------------------------
 
 def _node(by: dict, name: str, trail: tuple = ()) -> dict:
@@ -566,7 +609,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="lineage.py", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="mode", required=True)
     r = sub.add_parser("register-derived")
-    for p in (r, sub.add_parser("show"), sub.add_parser("verify")):
+    root = sub.add_parser("register")
+    for p in (r, root, sub.add_parser("show"), sub.add_parser("verify")):
         p.add_argument("--vault", required=True)
         p.add_argument("--project", required=True)
     r.add_argument("--name", required=True)
@@ -583,6 +627,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--produced-at")
     r.add_argument("--by")
     r.add_argument("--no-commit", action="store_true")
+    root.add_argument("--name", required=True)
+    root.add_argument("--path", required=True)
+    root.add_argument("--sensitive", action="store_true")
+    root.add_argument("--by")
+    root.add_argument("--no-commit", action="store_true")
     sub.choices["show"].add_argument("--name", required=True)
     sub.choices["show"].add_argument("--text", action="store_true")
     sub.choices["verify"].add_argument("--name")
@@ -597,6 +646,9 @@ def main(argv: list[str] | None = None) -> int:
                                    a.commit, repo=Path(a.repo) if a.repo else None, params=a.params,
                                    sensitive=a.sensitive, rederive=a.rederive, produced_at=a.produced_at,
                                    by=a.by, do_commit=not a.no_commit)
+        elif a.mode == "register":
+            res = register_root(Path(a.vault), a.project, a.name, a.path, sensitive=a.sensitive,
+                                by=a.by, do_commit=not a.no_commit)
         elif a.mode == "show":
             res = show(Path(a.vault), a.project, a.name)
             if a.text:

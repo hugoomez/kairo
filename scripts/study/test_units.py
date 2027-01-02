@@ -39,6 +39,19 @@ units = {units}
 [[unit]]
 id = "widget-c"
 vars = {{ modo = "debian" }}
+
+[tabla]
+collected = "{{state}}/sondas.csv"
+command = ["{py}", "tabla.py", "{{collected}}", "{{output}}"]
+output = "{{state}}/unidades.csv"
+"""
+
+TABLA = """import csv, sys
+rows = list(csv.DictReader(open(sys.argv[1], encoding="utf-8")))
+with open(sys.argv[2], "w", encoding="utf-8", newline="") as fh:
+    fh.write("programa,fuente\\n")
+    for r in rows:
+        fh.write(r["programa"] + "," + str(int(r["modo"] == "fuente")) + "\\n")
 """
 
 
@@ -52,6 +65,7 @@ def make_repo(tmp_path: Path, unit_ids: list[str]) -> Path:
     repo.mkdir()
     git(repo, "init", "-q")
     (repo / "probe.py").write_text(PROBE, encoding="utf-8")
+    (repo / "tabla.py").write_text(TABLA, encoding="utf-8")
     (repo / ".gitignore").write_text("salidas/\n", encoding="utf-8")
     py = sys.executable.replace("\\", "/")
     (repo / "units.toml").write_text(TOML.format(py=py, units=json.dumps(unit_ids)), encoding="utf-8")
@@ -135,3 +149,14 @@ def test_a_changed_output_is_refused_by_collect(tmp_path):
     p.write_text(p.read_text(encoding="utf-8") + "widget-z,G,x\n", encoding="utf-8")
     with pytest.raises(units.Refused, match="cambió"):
         units.collect(spec, tmp_path / "t.csv")
+
+
+def test_table_collects_and_derives_the_units_table(tmp_path):
+    repo = make_repo(tmp_path, ["widget-a", "widget-b"])
+    spec = units.load(repo / "units.toml")
+    units.run(spec)
+    t = units.table(spec)
+    assert t["ok"] and t["commit"] == units.head(repo)
+    out = Path(t["output"])
+    assert out.read_text(encoding="utf-8") == "programa,fuente\nwidget-a,1\nwidget-b,1\nwidget-c,0\n"
+    assert t["collected_sha256"] != t["output_sha256"]
