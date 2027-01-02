@@ -336,3 +336,41 @@ class TestPilotPacket(TestPilot):
         self.assertIn("Plan MP-0941 · Estimandos", text)
         self.assertIn("Si giran todos, se sigue.", text)
         self.assertNotIn('"estimates"', text)
+
+
+class TestPaperMode(TestPilot):
+    def test_paper_binds_citable_findings_and_lists_the_rest(self):
+        lid = self.new_line()
+        (self.proj / "Claims" / "C-0941.md").write_text(CLAIM, encoding="utf-8")
+        self.write_pilot("explorada")
+        ln.harvest(self.vault, lid)
+        code, out = self.cli("paper", "--vault", str(self.vault), "--line", lid, "--project", "PROJ-901",
+                             "--thread", "widgets", "--title", "Widgets que giran")
+        self.assertEqual(code, 0, out)
+        rep = json.loads(out)
+        self.assertEqual([x["fuente"] for x in rep["ligados"]], ["H-0941"])
+        self.assertEqual(rep["ligados"][0]["seccion"], "resultados")
+        fuera = {x["fuente"]: x["motivo"] for x in rep["fuera"]}
+        self.assertIn("no citable", fuera["QP-0941"])
+        self.assertIn("solidez 2", fuera["C-0941"])
+        outline = (self.vault / rep["outline"]).read_text(encoding="utf-8")
+        self.assertIn("H-0941", outline)
+        self.assertNotIn("QP-0941", outline)
+        code, out = self.cli("paper", "--vault", str(self.vault), "--line", lid, "--project", "PROJ-901",
+                             "--thread", "widgets", "--title", "Otra vez")
+        self.assertEqual(code, 3, out)
+        self.assertIn("never overwritten", out)
+
+    def test_paper_needs_a_citable_finding_and_a_linked_project(self):
+        lid = self.new_line()
+        self.write_h("en_experimento")
+        self.write_pilot("explorada")
+        ln.harvest(self.vault, lid)
+        code, out = self.cli("paper", "--vault", str(self.vault), "--line", lid, "--project", "PROJ-901",
+                             "--thread", "w", "--title", "W")
+        self.assertEqual(code, 3, out)
+        self.assertIn("no tiene hallazgos citables", out)
+        self.assertFalse((self.proj / "Manuscritos").exists())
+        code, out = self.cli("paper", "--vault", str(self.vault), "--line", lid, "--project", "PROJ-902",
+                             "--thread", "w", "--title", "W")
+        self.assertEqual(code, 3, out)

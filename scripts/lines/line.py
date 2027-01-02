@@ -31,6 +31,11 @@ Solidity (1–4) is computed by the rules in `solidity()`.
     line.py list     --vault <v>
     line.py explore  --vault <v> --project PROJ-XXX --title <text> [--line L-XXXX]
                      a new X-XXXX exploration note (vault-wide ids) from the template
+    line.py paper    --vault <v> --line L-XXXX --project PROJ-XXX --thread <t> --title <text>
+                     [--venue V] [--design D] [--lang es|en]
+                     paper mode: opens the project's manuscript plan (manuscript.py init) and binds
+                     every citable current finding of the line (solidity >= 3; never a pilot or an
+                     exploration), listing what stays out and why. Writes no prose.
 
 Never moves the status of any object. Exit codes: 0 ok · 3 refused · 1 error.
 Standard library only.
@@ -52,7 +57,7 @@ sys.path.insert(0, str(HERE.parent / "security"))
 import project_scan as ps  # noqa: E402
 from notes import read_note, section  # noqa: E402
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 TOOL = f"kairo/line@{__version__}"
 SCHEMA = "kairo/hallazgo@1"
 TERMINAL_H = ("apoyada", "refutada", "inconclusa", "evidencia_mixta")
@@ -623,6 +628,79 @@ def set_next(vault: Path, lid: str, text: str, model: str | None = None) -> None
     _replace_block(line_path(vault, lid), NEXT_BEGIN, NEXT_END, head + "\n\n" + text.strip())
 
 
+# ---------------------------------------------------------------------------
+# Paper mode: a manuscript plan from the line's citable findings
+# ---------------------------------------------------------------------------
+
+CITABLE_TIPOS = ("experimento", "medicion", "demostracion")
+
+
+def _citable(e: dict) -> str | None:
+    """None when the finding may back a paper section, else why not."""
+    tipo, sol = e.get("tipo"), int(e.get("solidez", 0))
+    if tipo == "piloto":
+        return "piloto: no citable (plan sin congelar); la metodología puede describirlo"
+    if tipo == "exploracion":
+        return "exploración: hallazgo escrito por un modelo (solidez 1), no citable"
+    if tipo not in CITABLE_TIPOS:
+        return f"{tipo}: no es un resultado citable"
+    if sol < 3:
+        return f"solidez {sol}: " + "; ".join(e.get("motivos") or [])
+    return None
+
+
+def _manuscript():
+    sys.path.insert(0, str(HERE.parent / "manuscript"))
+    import manuscript  # noqa: PLC0415
+    return manuscript
+
+
+def paper(vault: Path, lid: str, project: str, thread: str, title: str, venue: str | None = None,
+          design: str | None = None, lang: str = "es") -> dict:
+    """Open a paper plan in `project` and bind every citable current finding of the line.
+
+    The paper is a view of the line, never its goal: it takes only what the line has
+    already settled (solidity ≥ 3, not a pilot, not an exploration). Writing the prose
+    is kairo:assemble-manuscript, under its own gates."""
+    fm, _, _ = read_line(vault, lid)
+    if project not in projects_of(fm):
+        raise Refused(f"{project} no alimenta {lid} (line.py link primero)")
+    pdir = _project_dir(vault, project)
+    cur = [e for e in current(read_ledger(vault, lid)) if e.get("proyecto") == project]
+    fuera, citables, seen = [], [], set()
+    for e in sorted(cur, key=lambda x: x["id"]):
+        sid = (e.get("fuente") or {}).get("id")
+        why = _citable(e)
+        if why:
+            fuera.append({"hallazgo": e["id"], "fuente": sid, "motivo": why})
+        elif sid not in seen:
+            seen.add(sid)
+            citables.append(e)
+    if not citables:
+        raise Refused(f"{lid} no tiene hallazgos citables en {project} (solidez ≥ 3, ni piloto ni exploración): "
+                      "no hay de qué escribir un paper todavía")
+    ms = _manuscript()
+    try:
+        outline, manuscript = ms.init(pdir, thread, title, venue, design, lang)
+        _, sections, _ = ms.parse_outline(outline)
+        ligados = []
+        for e in citables:
+            sid = e["fuente"]["id"]
+            etiqueta = "exploratorio" if sid.startswith("QE-") else None
+            target = next((s for s in sections if s.get("kind") == "resultado"
+                           and (etiqueta is None) != ms.states_label(s.get("title", ""), "exploratorio")), None)
+            if target is None:
+                fuera.append({"hallazgo": e["id"], "fuente": sid,
+                              "motivo": "el plan no tiene sección de resultados" + (" exploratorios" if etiqueta else "")})
+                continue
+            ms.bind(pdir, thread, target["id"], sid)
+            ligados.append({"hallazgo": e["id"], "fuente": sid, "seccion": target["id"], "solidez": e["solidez"]})
+    except ms.Refused as exc:
+        raise Refused(str(exc)) from exc
+    return {"tool": TOOL, "line": lid, "project": project, "outline": _rel(vault, outline),
+            "manuscript": _rel(vault, manuscript), "ligados": ligados, "fuera": fuera}
+
+
 def list_lines(vault: Path) -> list[dict]:
     out = []
     for p in sorted(lines_dir(vault).glob("L-*.md")):
@@ -643,7 +721,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Research lines and their generated findings ledger.")
     ap.add_argument("--version", action="version", version=TOOL)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("new", "link", "harvest", "show", "packet", "set-next", "list", "explore"):
+    for name in ("new", "link", "harvest", "show", "packet", "set-next", "list", "explore", "paper"):
         s = sub.add_parser(name)
         s.add_argument("--vault", type=Path, required=True)
         if name not in ("list", "new", "explore"):
@@ -661,6 +739,13 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--why")
         if name == "link":
             s.add_argument("--project", required=True)
+        if name == "paper":
+            s.add_argument("--project", required=True)
+            s.add_argument("--thread", required=True)
+            s.add_argument("--title", required=True)
+            s.add_argument("--venue")
+            s.add_argument("--design")
+            s.add_argument("--lang", default="es")
         if name == "packet":
             s.add_argument("--out", type=Path, required=True)
         if name == "set-next":
@@ -674,6 +759,9 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "explore":
             xid, p = explore(a.vault, a.project, a.title, a.line)
             print(json.dumps({"tool": TOOL, "id": xid, "file": p.as_posix()}, ensure_ascii=False))
+        elif a.cmd == "paper":
+            rep = paper(a.vault, a.line, a.project, a.thread, a.title, a.venue, a.design, a.lang)
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
         elif a.cmd == "link":
             print(json.dumps({"tool": TOOL, "line": a.line, "proyectos": link(a.vault, a.line, a.project)}))
         elif a.cmd == "harvest":

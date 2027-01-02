@@ -85,6 +85,11 @@ diablo (`kairo:critique`) ataca cada uno; `line.py set-next` guarda la sección.
 
 **Modo paper** — fase posterior: elige línea, hallazgos y conferencia o revista;
 un panel de revisores dice qué falta; `assemble-manuscript` redacta.
+Hecho (v1.38.0): `line.py paper` abre el plan del paper en un proyecto de la
+línea y liga solo los hallazgos citables (solidez ≥ 3, ni pilotos ni
+exploraciones), y lista los que quedan fuera con su motivo. Qué falta lo dicen
+`manuscript.py coverage` y `check-venue`; la redacción sigue en
+`assemble-manuscript`.
 
 ## Exploraciones (añadido 2026-12-30)
 

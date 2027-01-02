@@ -130,9 +130,38 @@ established.
    `hypothesis-cycle`, a measurement through `plan-study`, a step answered by
    reading through `line.py explore` (above).
 
+## Paper mode — optional, only when the researcher asks
+
+A line never needs a paper. When the researcher wants one («escribe un paper
+con lo de L-0001», «saca un paper para <venue>»), ask which project holds it
+(one of the line's `proyectos`), the working title, a short thread slug, and
+the venue if there is one. Then:
+
+```
+python "${CLAUDE_PLUGIN_ROOT}/scripts/lines/line.py" paper --vault <vault> --line L-XXXX \
+  --project PROJ-XXX --thread <slug> --title "<working title>" [--venue <v>] [--design <d>] [--lang es|en]
+```
+
+It opens `Manuscritos/outline-<slug>.md` and the manuscript skeleton
+(`manuscript.py init`) and binds every **citable** current finding of the
+line in that project to its results section: solidity 3 or 4, never a pilot
+(not citable) or an exploration (model-written). An exploratory question
+(`QE-`) goes only to a section titled «Resultados exploratorios». `fuera`
+lists every finding left out, with the reason. Show it to the researcher: a
+pilot may still be described in the methodology, but no number rests on it.
+Exit 3 means there is no citable finding yet, the project does not feed the
+line, or the manuscript already exists (never overwritten; bind more ids with
+`manuscript.py bind`).
+
+Then say what is missing: `manuscript.py coverage --vault <vault>
+--project-dir Projects/<slug> --thread <slug>` (which section is backed), and
+with a venue `manuscript.py check-venue` (the venue's requirements).
+
+It writes no prose. Drafting is `assemble-manuscript` (progressive mode),
+under its own gates, and the researcher writes the `## Contribución`.
+
 ## Not here
 
 - Status changes of any object (`update-confidence`, `study_status.py`,
   `claim_status.py` do that).
-- Writing a paper. When the researcher wants one, they pick the line's
-  findings and a venue, and the paper path (`assemble-manuscript`) takes over.
+- Writing the paper's prose (`assemble-manuscript`).
